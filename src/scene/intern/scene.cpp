@@ -10,16 +10,14 @@
 #pragma warning(pop)
 
 #include "intern/aviutl/aviutl.hpp"
-#include "intern/string.hpp"
 #include "src/scene/intern/instance.hpp"
 #include "src/scene/intern/render.hpp"
 
 namespace {
 namespace aul = blur::aviutl;
-namespace string = blur::string;
 namespace renderer = blur::scene::renderer;
 
-using Instance = blur::scene::Instance;
+using blur::scene::Instance;
 
 constexpr float kEpsilon = 1.0e-5f;
 

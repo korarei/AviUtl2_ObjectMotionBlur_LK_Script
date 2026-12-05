@@ -65,15 +65,21 @@ void Release() {
         d3d::device->GetImmediateContext(&d3d::ctx);
     }
 
-#define TRY(expr, fallback)                                  \
-    do {                                                     \
-        if (const HRESULT hr_ = (expr); FAILED(hr_)) {       \
-            Release();                                       \
-            return d3d::ToErrorCode(hr_).value_or(fallback); \
-        }                                                    \
-    } while (false)
+    const auto check = [](HRESULT hr, d3d::Error fallback) -> std::error_code {
+        if (FAILED(hr)) {
+            Release();
+            return d3d::ToErrorCode(hr).value_or(fallback);
+        }
+        return {};
+    };
 
     {
+        constexpr D3D11_DEPTH_STENCILOP_DESC stencil_op{
+            .StencilFailOp = D3D11_STENCIL_OP_KEEP,
+            .StencilDepthFailOp = D3D11_STENCIL_OP_KEEP,
+            .StencilPassOp = D3D11_STENCIL_OP_KEEP,
+            .StencilFunc = D3D11_COMPARISON_ALWAYS,
+        };
         constexpr D3D11_DEPTH_STENCIL_DESC desc{
             .DepthEnable = FALSE,
             .DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO,
@@ -81,18 +87,25 @@ void Release() {
             .StencilEnable = FALSE,
             .StencilReadMask = D3D11_DEFAULT_STENCIL_READ_MASK,
             .StencilWriteMask = D3D11_DEFAULT_STENCIL_WRITE_MASK,
-            .FrontFace = {},
-            .BackFace = {},
+            .FrontFace = stencil_op,
+            .BackFace = stencil_op,
         };
 
-        TRY(d3d::device->CreateDepthStencilState(&desc, &d3d::dss), d3d::Error::kCreateDepthStencilStateFailed);
+        if (const auto ec = check(d3d::device->CreateDepthStencilState(&desc, &d3d::dss),
+                                  d3d::Error::kCreateDepthStencilStateFailed)) {
+            return ec;
+        }
     }
 
-    TRY(d3d::device->CreateVertexShader(g_fullscreen, sizeof(g_fullscreen), nullptr, &d3d::vs),
-        d3d::Error::kCreateVertexShaderFailed);
+    if (const auto ec = check(d3d::device->CreateVertexShader(g_fullscreen, sizeof(g_fullscreen), nullptr, &d3d::vs),
+                              d3d::Error::kCreateVertexShaderFailed)) {
+        return ec;
+    }
 
-    TRY(d3d::device->CreatePixelShader(g_blur, sizeof(g_blur), nullptr, &d3d::ps),
-        d3d::Error::kCreatePixelShaderFailed);
+    if (const auto ec = check(d3d::device->CreatePixelShader(g_blur, sizeof(g_blur), nullptr, &d3d::ps),
+                              d3d::Error::kCreatePixelShaderFailed)) {
+        return ec;
+    }
 
     {
         constexpr D3D11_SAMPLER_DESC desc{
@@ -108,7 +121,10 @@ void Release() {
             .MaxLOD = D3D11_FLOAT32_MAX,
         };
 
-        TRY(d3d::device->CreateSamplerState(&desc, &d3d::smp), d3d::Error::kCreateSamplerStateFailed);
+        if (const auto ec =
+                check(d3d::device->CreateSamplerState(&desc, &d3d::smp), d3d::Error::kCreateSamplerStateFailed)) {
+            return ec;
+        }
     }
 
     {
@@ -121,10 +137,11 @@ void Release() {
             .StructureByteStride = 0u,
         };
 
-        TRY(d3d::device->CreateBuffer(&desc, nullptr, &d3d::cb), d3d::Error::kCreateBufferFailed);
+        if (const auto ec =
+                check(d3d::device->CreateBuffer(&desc, nullptr, &d3d::cb), d3d::Error::kCreateBufferFailed)) {
+            return ec;
+        }
     }
-
-#undef TRY
 
     return {};
 }
@@ -137,7 +154,7 @@ namespace blur::object::renderer {
 std::error_code Context::Draw(const Target& target, const Parameter& param) const {
     static constexpr ID3D11ShaderResourceView* null_srvs[3uz] = {nullptr, nullptr, nullptr};
 
-    HRESULT result;
+    HRESULT result = S_OK;
 
     {
         D3D11_MAPPED_SUBRESOURCE mapped{};
@@ -245,7 +262,7 @@ std::error_code Context::Draw(const Target& target, const Parameter& param) cons
 }
 
 std::error_code Render(ID3D11Texture2D* dst, FunctionRef callback) {
-    const std::lock_guard lock(d3d::mutex);
+    const std::scoped_lock lock(d3d::mutex);
 
     std::error_code ec;
 
@@ -274,7 +291,7 @@ std::error_code Render(ID3D11Texture2D* dst, FunctionRef callback) {
 }
 
 void Reset() {
-    const std::lock_guard lock(d3d::mutex);
+    const std::scoped_lock lock(d3d::mutex);
     Release();
 }
 }  // namespace blur::object::renderer

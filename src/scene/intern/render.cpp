@@ -197,15 +197,21 @@ void Release() {
         d3d::device->GetImmediateContext(&d3d::ctx);
     }
 
-#define TRY(expr, fallback)                                  \
-    do {                                                     \
-        if (const HRESULT hr_ = (expr); FAILED(hr_)) {       \
-            Release();                                       \
-            return d3d::ToErrorCode(hr_).value_or(fallback); \
-        }                                                    \
-    } while (false)
+    const auto check = [](HRESULT hr, d3d::Error fallback) -> std::error_code {
+        if (FAILED(hr)) {
+            Release();
+            return d3d::ToErrorCode(hr).value_or(fallback);
+        }
+        return {};
+    };
 
     {
+        constexpr D3D11_DEPTH_STENCILOP_DESC stencil_op{
+            .StencilFailOp = D3D11_STENCIL_OP_KEEP,
+            .StencilDepthFailOp = D3D11_STENCIL_OP_KEEP,
+            .StencilPassOp = D3D11_STENCIL_OP_KEEP,
+            .StencilFunc = D3D11_COMPARISON_ALWAYS,
+        };
         constexpr D3D11_DEPTH_STENCIL_DESC desc{
             .DepthEnable = FALSE,
             .DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO,
@@ -213,45 +219,72 @@ void Release() {
             .StencilEnable = FALSE,
             .StencilReadMask = D3D11_DEFAULT_STENCIL_READ_MASK,
             .StencilWriteMask = D3D11_DEFAULT_STENCIL_WRITE_MASK,
-            .FrontFace = {},
-            .BackFace = {},
+            .FrontFace = stencil_op,
+            .BackFace = stencil_op,
         };
 
-        TRY(d3d::device->CreateDepthStencilState(&desc, &d3d::dss), d3d::Error::kCreateDepthStencilStateFailed);
+        if (const auto ec = check(d3d::device->CreateDepthStencilState(&desc, &d3d::dss),
+                                  d3d::Error::kCreateDepthStencilStateFailed)) {
+            return ec;
+        }
     }
 
-    TRY(d3d::device->CreateVertexShader(g_fullscreen, sizeof(g_fullscreen), nullptr, &d3d::vs),
-        d3d::Error::kCreateVertexShaderFailed);
+    if (const auto ec = check(d3d::device->CreateVertexShader(g_fullscreen, sizeof(g_fullscreen), nullptr, &d3d::vs),
+                              d3d::Error::kCreateVertexShaderFailed)) {
+        return ec;
+    }
 
-    TRY(d3d::device->CreatePixelShader(g_convert, sizeof(g_convert), nullptr, &d3d::ps.convert),
-        d3d::Error::kCreatePixelShaderFailed);
+    if (const auto ec = check(d3d::device->CreatePixelShader(g_convert, sizeof(g_convert), nullptr, &d3d::ps.convert),
+                              d3d::Error::kCreatePixelShaderFailed)) {
+        return ec;
+    }
 
-    TRY(d3d::device->CreatePixelShader(g_decode, sizeof(g_decode), nullptr, &d3d::ps.decode),
-        d3d::Error::kCreatePixelShaderFailed);
+    if (const auto ec = check(d3d::device->CreatePixelShader(g_decode, sizeof(g_decode), nullptr, &d3d::ps.decode),
+                              d3d::Error::kCreatePixelShaderFailed)) {
+        return ec;
+    }
 
-    TRY(d3d::device->CreatePixelShader(g_debug, sizeof(g_debug), nullptr, &d3d::ps.debug),
-        d3d::Error::kCreatePixelShaderFailed);
+    if (const auto ec = check(d3d::device->CreatePixelShader(g_debug, sizeof(g_debug), nullptr, &d3d::ps.debug),
+                              d3d::Error::kCreatePixelShaderFailed)) {
+        return ec;
+    }
 
-    TRY(d3d::device->CreatePixelShader(g_premultiply, sizeof(g_premultiply), nullptr, &d3d::ps.premultiply),
-        d3d::Error::kCreatePixelShaderFailed);
+    if (const auto ec =
+            check(d3d::device->CreatePixelShader(g_premultiply, sizeof(g_premultiply), nullptr, &d3d::ps.premultiply),
+                  d3d::Error::kCreatePixelShaderFailed)) {
+        return ec;
+    }
 
-    TRY(d3d::device->CreatePixelShader(g_push, sizeof(g_push), nullptr, &d3d::ps.push),
-        d3d::Error::kCreatePixelShaderFailed);
+    if (const auto ec = check(d3d::device->CreatePixelShader(g_push, sizeof(g_push), nullptr, &d3d::ps.push),
+                              d3d::Error::kCreatePixelShaderFailed)) {
+        return ec;
+    }
 
-    TRY(d3d::device->CreatePixelShader(g_pull, sizeof(g_pull), nullptr, &d3d::ps.pull),
-        d3d::Error::kCreatePixelShaderFailed);
+    if (const auto ec = check(d3d::device->CreatePixelShader(g_pull, sizeof(g_pull), nullptr, &d3d::ps.pull),
+                              d3d::Error::kCreatePixelShaderFailed)) {
+        return ec;
+    }
 
-    TRY(d3d::device->CreatePixelShader(g_resolve, sizeof(g_resolve), nullptr, &d3d::ps.resolve),
-        d3d::Error::kCreatePixelShaderFailed);
+    if (const auto ec = check(d3d::device->CreatePixelShader(g_resolve, sizeof(g_resolve), nullptr, &d3d::ps.resolve),
+                              d3d::Error::kCreatePixelShaderFailed)) {
+        return ec;
+    }
 
-    TRY(d3d::device->CreateComputeShader(g_smooth, sizeof(g_smooth), nullptr, &d3d::cs.smooth),
-        d3d::Error::kCreateComputeShaderFailed);
+    if (const auto ec = check(d3d::device->CreateComputeShader(g_smooth, sizeof(g_smooth), nullptr, &d3d::cs.smooth),
+                              d3d::Error::kCreateComputeShaderFailed)) {
+        return ec;
+    }
 
-    TRY(d3d::device->CreatePixelShader(g_propagate, sizeof(g_propagate), nullptr, &d3d::ps.propagate),
-        d3d::Error::kCreatePixelShaderFailed);
+    if (const auto ec =
+            check(d3d::device->CreatePixelShader(g_propagate, sizeof(g_propagate), nullptr, &d3d::ps.propagate),
+                  d3d::Error::kCreatePixelShaderFailed)) {
+        return ec;
+    }
 
-    TRY(d3d::device->CreatePixelShader(g_blur, sizeof(g_blur), nullptr, &d3d::ps.blur),
-        d3d::Error::kCreatePixelShaderFailed);
+    if (const auto ec = check(d3d::device->CreatePixelShader(g_blur, sizeof(g_blur), nullptr, &d3d::ps.blur),
+                              d3d::Error::kCreatePixelShaderFailed)) {
+        return ec;
+    }
 
     {
         constexpr D3D11_SAMPLER_DESC desc{
@@ -267,7 +300,10 @@ void Release() {
             .MaxLOD = D3D11_FLOAT32_MAX,
         };
 
-        TRY(d3d::device->CreateSamplerState(&desc, &d3d::smp), d3d::Error::kCreateSamplerStateFailed);
+        if (const auto ec =
+                check(d3d::device->CreateSamplerState(&desc, &d3d::smp), d3d::Error::kCreateSamplerStateFailed)) {
+            return ec;
+        }
     }
 
     {
@@ -292,10 +328,11 @@ void Release() {
             .StructureByteStride = 0u,
         };
 
-        TRY(d3d::device->CreateBuffer(&desc, nullptr, &d3d::cb), d3d::Error::kCreateBufferFailed);
+        if (const auto ec =
+                check(d3d::device->CreateBuffer(&desc, nullptr, &d3d::cb), d3d::Error::kCreateBufferFailed)) {
+            return ec;
+        }
     }
-
-#undef TRY
 
     return {};
 }
@@ -421,7 +458,7 @@ constinit const ErrorCategory kErrorCategory{};
         session.grid_size = size;
     }
 
-    HRESULT result;
+    HRESULT result = S_OK;
 
     {
         auto bufs = session.ctx->CreateBuffers(NV_OF_BUFFER_USAGE_INPUT, static_cast<uint32_t>(session.inputs.size()));
@@ -929,13 +966,13 @@ constinit const ErrorCategory kErrorCategory{};
 std::error_code make_error_code(Error error) noexcept { return {static_cast<int>(error), kErrorCategory}; }
 
 void Add(const ID& id) {
-    const std::lock_guard lock(d3d::mutex);
+    const std::scoped_lock lock(d3d::mutex);
     const auto key = std::bit_cast<uint64_t>(id);
     ++d3d::references[key];
 }
 
 void Remove(const ID& id) {
-    const std::lock_guard lock(d3d::mutex);
+    const std::scoped_lock lock(d3d::mutex);
     const auto key = std::bit_cast<uint64_t>(id);
     const auto it = d3d::references.find(key);
     if (it == d3d::references.end() || it->second == 0u) {
@@ -958,7 +995,7 @@ std::error_code Context::Draw(const Sequence& sequence, const Parameter& param) 
 
     const auto id = std::bit_cast<uint64_t>(param.id);
 
-    HRESULT result;
+    HRESULT result = S_OK;
 
     Session* session = nullptr;
 
@@ -1070,7 +1107,7 @@ std::error_code Context::Draw(const Sequence& sequence, const Parameter& param) 
 }
 
 std::error_code Render(ID3D11Texture2D* dst, FunctionRef callback) {
-    const std::lock_guard lock(d3d::mutex);
+    const std::scoped_lock lock(d3d::mutex);
 
     std::error_code ec;
 
@@ -1099,12 +1136,12 @@ std::error_code Render(ID3D11Texture2D* dst, FunctionRef callback) {
 }
 
 void Reset() {
-    const std::lock_guard lock(d3d::mutex);
+    const std::scoped_lock lock(d3d::mutex);
     Release();
 }
 
 void Deinit() {
-    const std::lock_guard lock(d3d::mutex);
+    const std::scoped_lock lock(d3d::mutex);
     Release();
     std::unordered_map<uint64_t, uint64_t>{}.swap(d3d::references);
 }

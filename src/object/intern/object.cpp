@@ -31,11 +31,11 @@ namespace aul = blur::aviutl;
 namespace string = blur::string;
 namespace renderer = blur::object::renderer;
 
-using FrameMapping = blur::object::FrameMapping;
-using Instance = blur::object::Instance;
-using Sample = blur::object::Sample;
-using State = blur::object::State;
-using Transform = blur::object::Transform;
+using blur::object::FrameMapping;
+using blur::object::Instance;
+using blur::object::Sample;
+using blur::object::State;
+using blur::object::Transform;
 
 constexpr float kEpsilon = Eigen::NumTraits<float>::dummy_precision();
 
@@ -67,8 +67,8 @@ class Table {
 
 template <typename T>
 struct Segment {
-    T origin;
-    T extent;
+    T origin{};
+    T extent{};
 };
 
 struct Rotor {
@@ -198,18 +198,20 @@ using Unit = std::array<Sample, 2uz>;
 
 FILTER_ITEM_DATA<Revision> revision(L"Internal::Revision");
 
-std::array<FILTER_ITEM_DATA<void>, 10uz> persistents{{
-    {L"Internal::Persistent[0]"},
-    {L"Internal::Persistent[1]"},
-    {L"Internal::Persistent[2]"},
-    {L"Internal::Persistent[3]"},
-    {L"Internal::Persistent[4]"},
-    {L"Internal::Persistent[5]"},
-    {L"Internal::Persistent[6]"},
-    {L"Internal::Persistent[7]"},
-    {L"Internal::Persistent[8]"},
-    {L"Internal::Persistent[9]"},
-}};
+std::array<FILTER_ITEM_DATA<void>, 10uz> persistents{
+    {
+        {L"Internal::Persistent[0]"},
+        {L"Internal::Persistent[1]"},
+        {L"Internal::Persistent[2]"},
+        {L"Internal::Persistent[3]"},
+        {L"Internal::Persistent[4]"},
+        {L"Internal::Persistent[5]"},
+        {L"Internal::Persistent[6]"},
+        {L"Internal::Persistent[7]"},
+        {L"Internal::Persistent[8]"},
+        {L"Internal::Persistent[9]"},
+    },
+};
 
 constexpr Revision kRevision{};
 constexpr auto kUnitBytes = static_cast<int>(sizeof(Unit));
@@ -281,7 +283,7 @@ template <size_t N>
     handles.Reserve(ctx->object->layer);
 
     {
-        std::array<int, N> targets;
+        std::array<int, N> targets{};
         targets.fill(ctx->object->layer - 1);
         std::array<int, N> cursors = targets;
 
@@ -372,8 +374,8 @@ template <typename C>
         }
     };
 
-    std::array<int, n> frames;
-    std::array<Eigen::Vector2f, n> pivots;
+    std::array<int, n> frames{};
+    std::array<Eigen::Vector2f, n> pivots{};
 
     for (size_t i = 0uz; i < n; ++i) {
         const auto& smp = sample(i);
@@ -399,7 +401,7 @@ template <typename C>
             const double point = static_cast<double>(frames[j]);
 
             Transform xform{};
-            double v;
+            double v = 0.0;
 
             if (ctx->edit->get_effect_track_value(handle, L"X", point, &v)) {
                 xform.position.x() = static_cast<float>(v);
@@ -547,7 +549,7 @@ template <size_t N>
     const auto span = ctx->object->frame_total - 1;
     const auto frame = std::clamp(ctx->object->frame, 0, span);
 
-    OBJECT_IMAGE_PARAM base;
+    OBJECT_IMAGE_PARAM base{};
 
     {
         const auto spf = static_cast<double>(ctx->scene->rate) / ctx->scene->scale;
@@ -596,6 +598,7 @@ void UpdatePersistent(int pos, const Sample& smp, const FILTER_PROC_VIDEO* ctx) 
         return;
     }
 
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic)
     static_cast<props::internal::Unit*>(slot.value)[r.rem][pos] = smp;
 }
 
@@ -624,6 +627,7 @@ void ResetPersistent(const FILTER_PROC_VIDEO* ctx) {
         auto* dst = static_cast<props::internal::Unit*>(data.value);
 
         for (int j = 0; j < props::internal::kMaxUnitsPerSlot; ++j) {
+            // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic)
             dst[j] = props::internal::Unit{};
         }
     }
@@ -636,6 +640,7 @@ void ResetPersistent(const FILTER_PROC_VIDEO* ctx) {
         auto* dst = static_cast<props::internal::Unit*>(data.value);
 
         for (int j = 0; j < r.rem; ++j) {
+            // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic)
             dst[j] = props::internal::Unit{};
         }
 
@@ -673,6 +678,7 @@ void RestoreCache(std::vector<State>& states, const FILTER_PROC_VIDEO* ctx) {
         const auto count = slot.size / props::internal::kUnitBytes;
 
         for (int j = 0; j < count; ++j) {
+            // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic)
             const auto& unit = static_cast<const props::internal::Unit*>(slot.value)[j];
 
             states.emplace_back();
@@ -767,7 +773,7 @@ void RestoreCache(std::vector<State>& states, const FILTER_PROC_VIDEO* ctx) {
     const float amount = std::max(angle / 360.0f, 0.0f);
     const float phase = static_cast<float>(props::shutter::phase.value) / angle;
 
-    const auto trace = [&]() -> Object::Trace<2uz> {
+    const auto trace = [&] -> Object::Trace<2uz> {
         const auto& instance = UpdateCache(ctx);
         const auto& state = instance.states[ctx->object->index];
         const auto& curr = state.history[1uz].sample;
@@ -864,12 +870,14 @@ void RestoreCache(std::vector<State>& states, const FILTER_PROC_VIDEO* ctx) {
     const auto base_to_world = object.transform.inverse();
     auto rotors = BuildRotors(object, step);
 
-    const std::array<Eigen::Vector2f, 4uz> corners = {{
-        Eigen::Vector2f::Zero(),
-        {object.dimensions.x(), 0.0f},
-        {0.0f, object.dimensions.y()},
-        object.dimensions,
-    }};
+    const std::array<Eigen::Vector2f, 4uz> corners = {
+        {
+            Eigen::Vector2f::Zero(),
+            {object.dimensions.x(), 0.0f},
+            {0.0f, object.dimensions.y()},
+            object.dimensions,
+        },
+    };
 
     Eigen::AlignedBox2f box(Eigen::Vector2f::Zero(), object.dimensions);
     std::array<Eigen::Vector2f, 4uz> prev{};
@@ -959,10 +967,12 @@ void CreateTrajectory(const Object& object, int samples, std::vector<renderer::F
 
         node.translation() += rig.pivot.origin + rig.pivot.extent * t;
 
-        trajectory[i] = {{
-            {node(0, 0), node(0, 1), node(0, 2)},
-            {node(1, 0), node(1, 1), node(1, 2)},
-        }};
+        trajectory[i] = {
+            {
+                {node(0, 0), node(0, 1), node(0, 2)},
+                {node(1, 0), node(1, 1), node(1, 2)},
+            },
+        };
     }
 }
 
@@ -1086,7 +1096,7 @@ bool Apply(FILTER_PROC_VIDEO* ctx) {
         thread_local std::vector<renderer::Float2x3> trajectory;
         CreateTrajectory(object, samples, trajectory);
 
-        int map_w, _;
+        int map_w = 0, _ = 0;
         ctx->get_image_resource_size(L"resource:map", &map_w, &_);
 
         const float mix = std::clamp(static_cast<float>(props::compositing::mix.value) * 0.01f, 0.0f, 1.0f) * 2.0f;

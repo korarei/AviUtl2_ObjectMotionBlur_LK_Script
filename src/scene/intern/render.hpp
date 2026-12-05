@@ -79,7 +79,7 @@ class FunctionRef {
     template <typename F>
         requires(!std::same_as<std::remove_cvref_t<F>, FunctionRef> &&
                  std::convertible_to<std::invoke_result_t<F&, const Context&>, std::error_code>)
-    FunctionRef(F&& f) noexcept  // NOLINT(google-explicit-constructor)
+    FunctionRef(F&& f) noexcept  // NOLINT(*-explicit-constructor, cppcoreguidelines-missing-std-forward)
         : ptr_(std::addressof(f)), invoke_([](void* ptr, const Context& ctx) -> std::error_code {
               return (*static_cast<std::remove_reference_t<F>*>(ptr))(ctx);
           }) {}
