@@ -1,0 +1,11 @@
+[global]
+editorconfig = true
+exclude = ["THIRD_PARTY_LICENSES.md"]
+flavor = "gfm"
+
+[MD013]
+code_blocks = false
+tables = false
+
+[MD033]
+allowed_elements = ["b", "details", "summary"]

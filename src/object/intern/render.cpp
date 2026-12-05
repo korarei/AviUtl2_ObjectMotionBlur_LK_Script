@@ -1,13 +1,12 @@
-#include "render.hpp"
+#include "src/object/intern/render.hpp"
 
 #include <wrl/client.h>
 
 #include <mutex>
 
-#include <blur.h>
-#include <fullscreen.h>
-
-#include <intern/error/error.hpp>
+#include "intern/error/error.hpp"
+#include "shaders/blur.h"
+#include "shaders/fullscreen.h"
 
 namespace {
 namespace renderer = blur::object::renderer;

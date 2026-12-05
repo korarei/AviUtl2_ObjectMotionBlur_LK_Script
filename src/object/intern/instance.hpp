@@ -5,7 +5,7 @@
 
 #include <Eigen/Core>
 
-#include "transform.hpp"
+#include "src/object/intern/transform.hpp"
 
 namespace blur::object {
 struct Sample {

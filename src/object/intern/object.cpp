@@ -1,4 +1,4 @@
-#include "../object.hpp"
+#include "src/object/object.hpp"
 
 #include <algorithm>
 #include <array>
@@ -20,12 +20,11 @@
 #include <filter2.h>
 #pragma warning(pop)
 
-#include <intern/aviutl/aviutl.hpp>
-#include <intern/string.hpp>
-
-#include "instance.hpp"
-#include "render.hpp"
-#include "transform.hpp"
+#include "intern/aviutl/aviutl.hpp"
+#include "intern/string.hpp"
+#include "src/object/intern/instance.hpp"
+#include "src/object/intern/render.hpp"
+#include "src/object/intern/transform.hpp"
 
 namespace {
 namespace aul = blur::aviutl;
@@ -1210,7 +1209,7 @@ constinit FILTER_PLUGIN_TABLE desc{
     .flag = FILTER_PLUGIN_TABLE::FLAG_VIDEO | FILTER_PLUGIN_TABLE::FLAG_USERDATA,
     .name = L"ObjectMotionBlur_LK",
     .label = L"ぼかし",
-    .information = L"ObjectMotionBlur_LK v" VERSION L" by Korarei",
+    .information = L"ObjectMotionBlur_LK v" PROJECT_VERSION L" by Korarei",
     .items = props.data(),
     .func_proc_video = Apply,
     .func_proc_audio = nullptr,

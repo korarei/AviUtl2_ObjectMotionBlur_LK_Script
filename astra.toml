@@ -1,60 +1,76 @@
+version = 2
+
+[vars]
+COMPILER = "clang"
+
 [astra]
-requires-astra = ">=0.6.2"
+requires-astra = ">=0.10.0"
+
+[astra.run]
+release = "au2pkg"
+
+[defaults.run]
+shell = "pwsh"
 
 [project]
 name = "MotionBlur_K"
 version = "0.1.0"
 author = "Korarei"
-requires-aviutl2 = "2011000"
+requires-aviutl2 = "2.1.18"
 
-[build]
-[[build.plugins]]
-id = "core"
-shell = "pwsh"
-variables = { SOURCE = "./src" }
-
-[build.plugins.release]
-commands = '''
-$dst = "$env:BUILD_DIRECTORY/Release"
-cmake -S "$env:SOURCE" -B "$dst" --preset release -DREQUIRES_AVIUTL2="$env:PROJECT_REQUIRES_AVIUTL2" -DVERSION="$env:PROJECT_VERSION"
-cp "$dst/compile_commands.json" "$env:SOURCE"
-cmake --build "$dst"
+[tasks.fmt]
+run = '''
+clang-format -i (Get-ChildItem -Path intern, src -Recurse -Include *.cpp, *.hpp, *.h).FullName
 '''
-artifacts = ["${BUILD_DIRECTORY}/Release/*.aux2"]
 
-[build.plugins.debug]
-commands = '''
-$dst = "$env:BUILD_DIRECTORY/Debug"
-cmake -S "$env:SOURCE" -B "$dst" --preset debug -DREQUIRES_AVIUTL2="$env:PROJECT_REQUIRES_AVIUTL2"
-cp "$dst/compile_commands.json" "$env:SOURCE"
-cmake --build "$dst"
+[tasks.check]
+run = '''
+clang-format --dry-run --Werror (Get-ChildItem -Path intern, src -Recurse -Include *.cpp, *.hpp, *.h).FullName
+clang-tidy -p . (Get-ChildItem -Path intern, src -Recurse -Include *.cpp).FullName
 '''
-artifacts = ["${BUILD_DIRECTORY}/Debug/*.aux2"]
 
-[release]
-[release.package]
-information = "${PROJECT_NAME} v${PROJECT_VERSION} by ${PROJECT_AUTHOR}"
+[tasks.build]
+hidden = true
+vars = { BINARY_DIR = "${{ BUILD_DIR }}/${{ BUILD_TYPE }}" }
+run = '''
+cmake -S . -B "${{ BINARY_DIR }}" --preset ${{ COMPILER }}-${{ BUILD_TYPE }} `
+  -DPROJECT_VERSION="${{ PROJECT_VERSION }}" `
+  -DAVIUTL2_VERSION="${{ AVIUTL2_VERSION }}"
+
+cp "${{ BINARY_DIR }}/compile_commands.json" .
+
+cmake --build "${{ BINARY_DIR }}"
+'''
+
+[builds.aux2]
+depends = ["build"]
+artifacts = ["${{ BUILD_DIR }}/${{ BUILD_TYPE }}/*.aux2"]
+
+[releases.au2pkg]
+depends = ["build:aux2"]
+
+[releases.au2pkg.package]
+information = "${{ PROJECT_NAME }} v${{ PROJECT_VERSION }} by ${{ PROJECT_AUTHOR }}"
 license = "MIT"
 website = "https://github.com/korarei/AviUtl2_ObjectMotionBlur_LK_Script"
 report-issue = "https://github.com/korarei/AviUtl2_ObjectMotionBlur_LK_Script/issues"
 summary = "AviUtl ExEdit2 向けモーションブラーエフェクト"
-description = """
-AviUtl ExEdit2 向け軽量モーションブラーエフェクト．
+description = '''
+AviUtl ExEdit2 向け軽量モーションブラーエフェクト
 
-以下の機能が追加される．
+以下の機能が追加される
 
-- ぼかし\\ObjectMotionBlur_LK: オブジェクトに 2D モーションブラーをかける
-- ぼかし\\SceneMotionBlur_K: オプティカルフローに基づき画面全体にモーションブラーをかける
-"""
+- ぼかし\ObjectMotionBlur_LK: オブジェクトに 2D モーションブラーをかける
+- ぼかし\SceneMotionBlur_K: オプティカルフローに基づき画面全体にモーションブラーをかける
+'''
 
-[[release.contents.extensions]]
-directory = "Plugin/${PROJECT_NAME}"
-files = ["plugin:core"]
+[[releases.au2pkg.package.contents]]
+dir = "Plugin/${{ PROJECT_NAME }}"
+sources = ["build:aux2", "LICENSE", "*.md"]
 
-[[release.contents.extensions]]
-directory = "Language/"
-files = ["./i18n/*.aul2"]
+[[releases.au2pkg.package.contents]]
+dir = "Language/"
+sources = ["l10n/*.aul2"]
 
-[[release.contents.documents]]
-directory = "Plugin/${PROJECT_NAME}"
-files = ["./*.md", "./LICENSE"]
+[releases.au2pkg.notes]
+changelog = "CHANGELOG.md"
