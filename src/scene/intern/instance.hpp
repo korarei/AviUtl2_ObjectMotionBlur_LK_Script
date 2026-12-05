@@ -11,7 +11,7 @@
 #include <filter2.h>
 #pragma warning(pop)
 
-#include "render.hpp"
+#include "src/scene/intern/render.hpp"
 
 namespace blur::scene {
 static_assert(sizeof(PIXEL_RGBA) == sizeof(uint32_t));

@@ -1,6 +1,6 @@
-#include "../aviutl.hpp"
+#include "intern/aviutl/aviutl.hpp"
 
-#include <intern/string.hpp>
+#include "intern/string.hpp"
 
 namespace blur::aviutl {
 namespace logger {

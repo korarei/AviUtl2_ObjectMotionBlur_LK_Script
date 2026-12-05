@@ -1,4 +1,4 @@
-#include "../scene.hpp"
+#include "src/scene/scene.hpp"
 
 #include <algorithm>
 #include <format>
@@ -9,11 +9,10 @@
 #include <filter2.h>
 #pragma warning(pop)
 
-#include <intern/aviutl/aviutl.hpp>
-#include <intern/string.hpp>
-
-#include "instance.hpp"
-#include "render.hpp"
+#include "intern/aviutl/aviutl.hpp"
+#include "intern/string.hpp"
+#include "src/scene/intern/instance.hpp"
+#include "src/scene/intern/render.hpp"
 
 namespace {
 namespace aul = blur::aviutl;
@@ -290,7 +289,7 @@ constinit FILTER_PLUGIN_TABLE desc{
     .flag = FILTER_PLUGIN_TABLE::FLAG_VIDEO | FILTER_PLUGIN_TABLE::FLAG_FILTER | FILTER_PLUGIN_TABLE::FLAG_USERDATA,
     .name = L"SceneMotionBlur_K",
     .label = L"ぼかし",
-    .information = L"SceneMotionBlur_K v" VERSION L" by Korarei",
+    .information = L"SceneMotionBlur_K v" PROJECT_VERSION L" by Korarei",
     .items = props,
     .func_proc_video = Apply,
     .func_proc_audio = nullptr,

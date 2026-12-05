@@ -1,0 +1,12 @@
+Diagnostics:
+  UnusedIncludes: Strict
+
+Completion:
+  HeaderInsertion: Never
+
+---
+If:
+  PathMatch: extern/.*
+
+Diagnostics:
+  Suppress: "*"

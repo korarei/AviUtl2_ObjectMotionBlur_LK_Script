@@ -1,14 +1,6 @@
-#include "render.hpp"
+#include "src/scene/intern/render.hpp"
 
 #include <wrl/client.h>
-
-#ifdef NOMINMAX
-#undef NOMINMAX
-#endif
-#include <NvOFD3D11.h>
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
 
 #include <algorithm>
 #include <bit>
@@ -19,19 +11,26 @@
 #include <utility>
 #include <vector>
 
-#include <blur.h>
-#include <convert.h>
-#include <debug.h>
-#include <decode.h>
-#include <fullscreen.h>
-#include <premultiply.h>
-#include <propagate.h>
-#include <pull.h>
-#include <push.h>
-#include <resolve.h>
-#include <smooth.h>
+#ifdef NOMINMAX
+#undef NOMINMAX
+#endif
+#include <NvOFD3D11.h>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 
-#include <intern/error/error.hpp>
+#include "intern/error/error.hpp"
+#include "shaders/blur.h"
+#include "shaders/convert.h"
+#include "shaders/debug.h"
+#include "shaders/decode.h"
+#include "shaders/fullscreen.h"
+#include "shaders/premultiply.h"
+#include "shaders/propagate.h"
+#include "shaders/pull.h"
+#include "shaders/push.h"
+#include "shaders/resolve.h"
+#include "shaders/smooth.h"
 
 namespace {
 using Microsoft::WRL::ComPtr;

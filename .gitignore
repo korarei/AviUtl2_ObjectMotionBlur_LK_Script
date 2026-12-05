@@ -1,8 +1,9 @@
-**/.vscode/
-**/.cache/
-**/.venv/
-**/vcpkg/
-**/build/
-**/release/
-**/api.h
-**/compile_commands.json
+.vscode/
+
+.astra/
+.cache/
+
+build/
+dist/
+
+compile_commands.json

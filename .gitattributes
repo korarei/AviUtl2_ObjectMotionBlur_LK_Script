@@ -1,4 +1,4 @@
-* text eol=lf
+* text=auto eol=lf
 
 *.obj text eol=crlf linguist-language=Lua working-tree-encoding=cp932
 *.anm text eol=crlf linguist-language=Lua working-tree-encoding=cp932
@@ -12,6 +12,8 @@
 *.cam2 text eol=crlf linguist-language=Lua working-tree-encoding=utf-8
 *.tra2 text eol=crlf linguist-language=Lua working-tree-encoding=utf-8
 
+*.aul2 text eol=crlf working-tree-encoding=utf-8
+
+*.gif binary
 *.jpg binary
 *.png binary
-*.gif binary
