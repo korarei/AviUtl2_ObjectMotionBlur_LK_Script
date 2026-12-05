@@ -11,12 +11,10 @@
       "hidden": true,
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/${presetName}",
-      "cacheVariables": {
-        "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake"
-      }
+      "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake"
     },
     {
-      "name": "msvc-toolchain",
+      "name": "cl-toolchain",
       "hidden": true,
       "inherits": "ninja-vcpkg",
       "cacheVariables": {
@@ -30,7 +28,8 @@
       "inherits": "ninja-vcpkg",
       "cacheVariables": {
         "CMAKE_CXX_COMPILER": "clang-cl",
-        "CMAKE_LINKER_TYPE": "LLD"
+        "CMAKE_LINKER_TYPE": "LLD",
+        "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake/vcpkg/triplets"
       }
     },
     {
@@ -50,20 +49,38 @@
       }
     },
     {
-      "name": "msvc-debug",
-      "inherits": ["msvc-toolchain", "debug-config"]
+      "name": "cl-debug",
+      "inherits": [
+        "cl-toolchain",
+        "debug-config"
+      ]
     },
     {
-      "name": "msvc-release",
-      "inherits": ["msvc-toolchain", "release-config"]
+      "name": "cl-release",
+      "inherits": [
+        "cl-toolchain",
+        "release-config"
+      ]
     },
     {
       "name": "clang-debug",
-      "inherits": ["clang-toolchain", "debug-config"]
+      "inherits": [
+        "clang-toolchain",
+        "debug-config"
+      ],
+      "cacheVariables": {
+        "VCPKG_TARGET_TRIPLET": "x64-windows-static-clang"
+      }
     },
     {
       "name": "clang-release",
-      "inherits": ["clang-toolchain", "release-config"]
+      "inherits": [
+        "clang-toolchain",
+        "release-config"
+      ],
+      "cacheVariables": {
+        "VCPKG_TARGET_TRIPLET": "x64-windows-static-clang-release"
+      }
     }
   ]
 }

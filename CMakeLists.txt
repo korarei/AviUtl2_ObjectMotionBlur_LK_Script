@@ -18,6 +18,9 @@ set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedd
 
 project(MotionBlur_K VERSION "${PROJECT_VERSION}" LANGUAGES CXX)
 
+if(NOT "${CMAKE_TOOLCHAIN_FILE}" STREQUAL "")
+endif()
+
 if(NOT WIN32 OR NOT CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "x64")
     message(FATAL_ERROR "expected Windows x64, found '${CMAKE_SYSTEM_NAME}/${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}'")
 endif()
@@ -41,7 +44,7 @@ if((CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND CMAKE_CXX_COMPILER_LINKER_ID STREQ
     set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
 endif()
 
-include(cmake/macros.cmake)
+include(cmake/modules/macros.cmake)
 
 add_library(blur_options INTERFACE)
 

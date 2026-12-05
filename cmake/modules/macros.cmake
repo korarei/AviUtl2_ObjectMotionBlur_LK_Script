@@ -20,7 +20,7 @@ function(blur_target_shaders target_name)
     endif()
 
     set(output_dir "${CMAKE_CURRENT_BINARY_DIR}/shaders")
-    set(fxc_script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/run_fxc.cmake")
+    cmake_path(SET fxc_script NORMALIZE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../scripts/run_fxc.cmake")
     file(MAKE_DIRECTORY "${output_dir}")
 
     set(shader_headers "")

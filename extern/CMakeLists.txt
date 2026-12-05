@@ -4,7 +4,7 @@ target_include_directories(extern_aviutl2_sdk SYSTEM INTERFACE
     "${CMAKE_CURRENT_SOURCE_DIR}/aviutl2_sdk/include/aviutl2_sdk"
 )
 
-add_library(extern_nvof OBJECT
+add_library(extern_nvof STATIC
     nvidia_sdk/optical_flow/NvOF.cpp
     nvidia_sdk/optical_flow/NvOFD3D11.cpp
     nvidia_sdk/optical_flow/NvOFD3DCommon.cpp

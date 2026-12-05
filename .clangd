@@ -6,7 +6,10 @@ Completion:
 
 ---
 If:
-  PathMatch: extern/.*
+  PathMatch: [build/.*, extern/.*]
 
 Diagnostics:
   Suppress: "*"
+
+Index:
+  Background: Skip

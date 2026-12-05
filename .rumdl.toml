@@ -1,6 +1,6 @@
 [global]
 editorconfig = true
-exclude = ["THIRD_PARTY_LICENSES.md"]
+exclude = ["extern/**", "THIRD_PARTY_LICENSES.md"]
 flavor = "gfm"
 
 [MD013]

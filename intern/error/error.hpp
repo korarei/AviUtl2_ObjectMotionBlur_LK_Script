@@ -33,4 +33,3 @@ enum class Error : uint8_t {
 
 template <>
 struct std::is_error_code_enum<blur::error::direct3d::Error> : true_type {};
-
