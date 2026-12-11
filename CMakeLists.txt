@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.31)
+cmake_minimum_required(VERSION 4.5.0)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
@@ -42,6 +42,10 @@ endif()
 if((CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND CMAKE_CXX_COMPILER_LINKER_ID STREQUAL "MSVC")
     OR (CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_LINKER_ID STREQUAL "LLD"))
     set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
+endif()
+
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+    string(REPLACE " -TP " " " CMAKE_CXX_COMPILE_OBJECT "${CMAKE_CXX_COMPILE_OBJECT}")
 endif()
 
 include(cmake/modules/macros.cmake)
@@ -95,6 +99,8 @@ target_link_libraries(blur PRIVATE
     blur_options
     blur_intern_aviutl
     blur_intern_error
+    blur_intern_math
+    blur_intern_string
     blur_object
     blur_scene
 )

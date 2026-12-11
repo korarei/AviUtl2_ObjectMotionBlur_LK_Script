@@ -19,7 +19,6 @@
 #define NOMINMAX
 #endif
 
-#include "intern/error/error.hpp"
 #include "shaders/blur.h"
 #include "shaders/convert.h"
 #include "shaders/debug.h"
@@ -31,6 +30,8 @@
 #include "shaders/push.h"
 #include "shaders/resolve.h"
 #include "shaders/smooth.h"
+
+import blur.error;
 
 namespace {
 using Microsoft::WRL::ComPtr;
@@ -129,7 +130,6 @@ struct Session {
 
 namespace d3d {
 using blur::error::direct3d::Error;
-using blur::error::direct3d::make_error_code;
 using blur::error::direct3d::ToErrorCode;
 
 std::mutex mutex;
@@ -182,7 +182,7 @@ void Release() {
     d3d::device.Reset();
 }
 
-[[nodiscard]] std::error_code EnsurePipeline(ID3D11Texture2D* tex) {
+[[nodiscard]] std::error_code EnsurePipeline(ID3D11Texture2D* const tex) {
     {
         ComPtr<ID3D11Device> device;
         tex->GetDevice(&device);
@@ -197,10 +197,10 @@ void Release() {
         d3d::device->GetImmediateContext(&d3d::ctx);
     }
 
-    const auto check = [](HRESULT hr, d3d::Error fallback) -> std::error_code {
+    const auto check = [](const HRESULT hr, const d3d::Error fallback) -> std::error_code {
         if (FAILED(hr)) {
             Release();
-            return d3d::ToErrorCode(hr).value_or(fallback);
+            return d3d::ToErrorCode(hr, fallback);
         }
         return {};
     };
@@ -338,19 +338,19 @@ void Release() {
 }
 
 template <typename T>
-[[nodiscard]] std::error_code UploadConstantBuffer(const T& value) {
+[[nodiscard]] std::error_code UploadConstantBuffer(const T& val) {
     D3D11_MAPPED_SUBRESOURCE mapped{};
     const HRESULT result = d3d::ctx->Map(d3d::cb.Get(), 0u, D3D11_MAP_WRITE_DISCARD, 0u, &mapped);
     if (FAILED(result)) {
-        return d3d::ToErrorCode(result).value_or(d3d::Error::kMapBufferFailed);
+        return d3d::ToErrorCode(result, d3d::Error::kMapBufferFailed);
     }
 
-    std::memcpy(mapped.pData, &value, sizeof(value));
+    std::memcpy(mapped.pData, &val, sizeof(val));
     d3d::ctx->Unmap(d3d::cb.Get(), 0u);
     return {};
 }
 
-void ToABGR8(ID3D11RenderTargetView* dst, ID3D11ShaderResourceView* src, const D3D11_VIEWPORT& vp) {
+void ToABGR8(ID3D11RenderTargetView* const dst, ID3D11ShaderResourceView* const src, const D3D11_VIEWPORT& vp) {
     static constexpr ID3D11ShaderResourceView* null_srv = nullptr;
 
     d3d::ctx->PSSetShader(d3d::ps.convert.Get(), nullptr, 0u);
@@ -373,7 +373,7 @@ class ErrorCategory final : public std::error_category {
   public:
     [[nodiscard]] const char* name() const noexcept override { return "blur.scene.renderer"; }
 
-    [[nodiscard]] std::string message(int condition) const override {
+    [[nodiscard]] std::string message(const int condition) const override {
         switch (static_cast<Error>(condition)) {
             case Error::kOpticalFlowUnavailable:
                 return "NVIDIA Optical Flow is not available";
@@ -401,7 +401,7 @@ class ErrorCategory final : public std::error_category {
     }
 };
 
-[[nodiscard]] std::error_code ToErrorCode(NV_OF_STATUS status) noexcept {
+[[nodiscard]] std::error_code ToErrorCode(const NV_OF_STATUS status) noexcept {
     switch (status) {
         case NV_OF_SUCCESS:
             return {};
@@ -463,20 +463,20 @@ constinit const ErrorCategory kErrorCategory{};
     {
         auto bufs = session.ctx->CreateBuffers(NV_OF_BUFFER_USAGE_INPUT, static_cast<uint32_t>(session.inputs.size()));
         if (bufs.size() != session.inputs.size()) {
-            return std::unexpected(d3d::make_error_code(d3d::Error::kCreateTexture2DFailed));
+            return std::unexpected(make_error_code(d3d::Error::kCreateTexture2DFailed));
         }
 
         for (size_t i = 0uz; i < session.inputs.size(); ++i) {
             auto& input = session.inputs[i];
             input.buf = std::move(bufs[i]);
             if (input.buf == nullptr) {
-                return std::unexpected(d3d::make_error_code(d3d::Error::kCreateTexture2DFailed));
+                return std::unexpected(make_error_code(d3d::Error::kCreateTexture2DFailed));
             }
 
             auto* const buf = static_cast<NvOFBufferD3D11*>(input.buf.get());
             result = d3d::device->CreateRenderTargetView(buf->getD3D11TextureHandle(), nullptr, &input.rtv);
             if (FAILED(result)) {
-                return std::unexpected(d3d::ToErrorCode(result).value_or(d3d::Error::kCreateRenderTargetViewFailed));
+                return std::unexpected(d3d::ToErrorCode(result, d3d::Error::kCreateRenderTargetViewFailed));
             }
         }
     }
@@ -485,20 +485,20 @@ constinit const ErrorCategory kErrorCategory{};
         auto bufs =
             session.ctx->CreateBuffers(NV_OF_BUFFER_USAGE_OUTPUT, static_cast<uint32_t>(session.outputs.size()));
         if (bufs.size() != session.outputs.size()) {
-            return std::unexpected(d3d::make_error_code(d3d::Error::kCreateTexture2DFailed));
+            return std::unexpected(make_error_code(d3d::Error::kCreateTexture2DFailed));
         }
 
         for (size_t i = 0uz; i < session.outputs.size(); ++i) {
             auto& output = session.outputs[i];
             output.buf = std::move(bufs[i]);
             if (output.buf == nullptr) {
-                return std::unexpected(d3d::make_error_code(d3d::Error::kCreateTexture2DFailed));
+                return std::unexpected(make_error_code(d3d::Error::kCreateTexture2DFailed));
             }
 
             auto* const buf = static_cast<NvOFBufferD3D11*>(output.buf.get());
             result = d3d::device->CreateShaderResourceView(buf->getD3D11TextureHandle(), nullptr, &output.srv);
             if (FAILED(result)) {
-                return std::unexpected(d3d::ToErrorCode(result).value_or(d3d::Error::kCreateShaderResourceViewFailed));
+                return std::unexpected(d3d::ToErrorCode(result, d3d::Error::kCreateShaderResourceViewFailed));
             }
         }
     }
@@ -506,27 +506,27 @@ constinit const ErrorCategory kErrorCategory{};
     {
         auto bufs = session.ctx->CreateBuffers(NV_OF_BUFFER_USAGE_COST, static_cast<uint32_t>(session.costs.size()));
         if (bufs.size() != session.costs.size()) {
-            return std::unexpected(d3d::make_error_code(d3d::Error::kCreateTexture2DFailed));
+            return std::unexpected(make_error_code(d3d::Error::kCreateTexture2DFailed));
         }
 
         for (size_t i = 0uz; i < session.costs.size(); ++i) {
             auto& cost = session.costs[i];
             cost.buf = std::move(bufs[i]);
             if (cost.buf == nullptr) {
-                return std::unexpected(d3d::make_error_code(d3d::Error::kCreateTexture2DFailed));
+                return std::unexpected(make_error_code(d3d::Error::kCreateTexture2DFailed));
             }
 
             auto* const buf = static_cast<NvOFBufferD3D11*>(cost.buf.get());
             result = d3d::device->CreateShaderResourceView(buf->getD3D11TextureHandle(), nullptr, &cost.srv);
             if (FAILED(result)) {
-                return std::unexpected(d3d::ToErrorCode(result).value_or(d3d::Error::kCreateShaderResourceViewFailed));
+                return std::unexpected(d3d::ToErrorCode(result, d3d::Error::kCreateShaderResourceViewFailed));
             }
         }
     }
 
     {
-        const auto create_resource = [&](Session::Resource& resource, uint32_t width,
-                                         uint32_t height) -> std::error_code {
+        const auto create_resource = [&](Session::Resource& resource, const uint32_t width,
+                                         const uint32_t height) -> std::error_code {
             const D3D11_TEXTURE2D_DESC desc{
                 .Width = width,
                 .Height = height,
@@ -542,22 +542,22 @@ constinit const ErrorCategory kErrorCategory{};
 
             result = d3d::device->CreateTexture2D(&desc, nullptr, &resource.tex);
             if (FAILED(result)) {
-                return d3d::ToErrorCode(result).value_or(d3d::Error::kCreateTexture2DFailed);
+                return d3d::ToErrorCode(result, d3d::Error::kCreateTexture2DFailed);
             }
 
             result = d3d::device->CreateShaderResourceView(resource.tex.Get(), nullptr, &resource.srv);
             if (FAILED(result)) {
-                return d3d::ToErrorCode(result).value_or(d3d::Error::kCreateShaderResourceViewFailed);
+                return d3d::ToErrorCode(result, d3d::Error::kCreateShaderResourceViewFailed);
             }
 
             result = d3d::device->CreateRenderTargetView(resource.tex.Get(), nullptr, &resource.rtv);
             if (FAILED(result)) {
-                return d3d::ToErrorCode(result).value_or(d3d::Error::kCreateRenderTargetViewFailed);
+                return d3d::ToErrorCode(result, d3d::Error::kCreateRenderTargetViewFailed);
             }
 
             result = d3d::device->CreateUnorderedAccessView(resource.tex.Get(), nullptr, &resource.uav);
             if (FAILED(result)) {
-                return d3d::ToErrorCode(result).value_or(d3d::Error::kCreateUnorderedAccessViewFailed);
+                return d3d::ToErrorCode(result, d3d::Error::kCreateUnorderedAccessViewFailed);
             }
 
             return {};
@@ -607,10 +607,7 @@ constinit const ErrorCategory kErrorCategory{};
     return session;
 }
 
-// オプティカルフローを正則化し、2つの代表フローの初期値を書き込む:
-// - session.resources[0uz]: 第一代表フロー
-// - session.resources[2uz]: 第二代表フロー
-[[nodiscard]] std::error_code Regularize(const Session& session, ID3D11ShaderResourceView* depth,
+[[nodiscard]] std::error_code Regularize(const Session& session, ID3D11ShaderResourceView* const depth,
                                          const Parameter& param) {
     static constexpr ID3D11ShaderResourceView* null_srvs[4uz] = {nullptr, nullptr, nullptr, nullptr};
     static constexpr ID3D11UnorderedAccessView* null_uavs[2uz] = {nullptr, nullptr};
@@ -829,11 +826,6 @@ constinit const ErrorCategory kErrorCategory{};
     return {};
 }
 
-// Jump Flooding Algorithm を用いて 2 層のフロー場を伝搬:
-// - 入力: session.resources[0uz] (第1フロー) & session.resources[2uz] (第2フロー)
-// - 戻り値: 有効なバッファペアの基準インデックス `curr`:
-//     session.resources[curr]: 第1フロー
-//     session.resources[curr + 2uz]: 第2フロー
 [[nodiscard]] std::expected<size_t, std::error_code> Propagate(const Session& session, ID3D11ShaderResourceView* depth,
                                                                const Parameter& param) {
     static_assert(std::tuple_size_v<decltype(Session::resources)> == 4uz);
@@ -888,8 +880,9 @@ constinit const ErrorCategory kErrorCategory{};
     return curr;
 }
 
-[[nodiscard]] std::error_code Blur(ID3D11RenderTargetView* dst, const std::array<ID3D11ShaderResourceView*, 3uz>& src,
-                                   const Parameter& param, const D3D11_VIEWPORT& vp) {
+[[nodiscard]] std::error_code Blur(ID3D11RenderTargetView* const dst,
+                                   const std::array<ID3D11ShaderResourceView*, 3uz>& src, const Parameter& param,
+                                   const D3D11_VIEWPORT& vp) {
     static constexpr ID3D11ShaderResourceView* null_srvs[3uz] = {nullptr, nullptr, nullptr};
 
     const float edge = std::max(param.falloff_amount, kEpsilon);
@@ -934,8 +927,8 @@ constinit const ErrorCategory kErrorCategory{};
     return {};
 }
 
-[[nodiscard]] std::error_code Debug(ID3D11RenderTargetView* dst, ID3D11ShaderResourceView* flow, float scale,
-                                    const D3D11_VIEWPORT& vp) {
+[[nodiscard]] std::error_code Debug(ID3D11RenderTargetView* const dst, ID3D11ShaderResourceView* const flow,
+                                    const float scale, const D3D11_VIEWPORT& vp) {
     static constexpr ID3D11ShaderResourceView* null_srv = nullptr;
 
     const Param::Debug param{
@@ -963,7 +956,7 @@ constinit const ErrorCategory kErrorCategory{};
 }
 }  // namespace
 
-std::error_code make_error_code(Error error) noexcept { return {static_cast<int>(error), kErrorCategory}; }
+std::error_code make_error_code(const Error error) noexcept { return {static_cast<int>(error), kErrorCategory}; }
 
 void Add(const ID& id) {
     const std::scoped_lock lock(d3d::mutex);
@@ -985,7 +978,7 @@ void Remove(const ID& id) {
     }
 }
 
-[[nodiscard]] Context CreateContext(ID3D11Texture2D* dst) { return Context(dst); }
+[[nodiscard]] Context CreateContext(ID3D11Texture2D* const dst) { return Context(dst); }
 
 std::error_code Context::Draw(const Sequence& sequence, const Parameter& param) const {
     struct {
@@ -1000,7 +993,7 @@ std::error_code Context::Draw(const Sequence& sequence, const Parameter& param) 
     Session* session = nullptr;
 
     try {
-        auto it = d3d::sessions.try_emplace(id).first;
+        const auto it = d3d::sessions.try_emplace(id).first;
         session = &it->second;
 
         if (session->ctx == nullptr) {
@@ -1025,21 +1018,19 @@ std::error_code Context::Draw(const Sequence& sequence, const Parameter& param) 
             result = d3d::device->CreateShaderResourceView(sequence.inputs[i], nullptr, &view.inputs[i]);
             if (FAILED(result)) {
                 d3d::sessions.erase(id);
-                return d3d::ToErrorCode(result).value_or(d3d::Error::kCreateShaderResourceViewFailed);
+                return d3d::ToErrorCode(result, d3d::Error::kCreateShaderResourceViewFailed);
             }
         }
 
         result = d3d::device->CreateShaderResourceView(sequence.depth, nullptr, &view.depth);
         if (FAILED(result)) {
             d3d::sessions.erase(id);
-            return d3d::ToErrorCode(result).value_or(d3d::Error::kCreateShaderResourceViewFailed);
+            return d3d::ToErrorCode(result, d3d::Error::kCreateShaderResourceViewFailed);
         }
 
         for (size_t i = 0uz; i < 2uz; ++i) {
             ToABGR8(session->inputs[i].rtv.Get(), view.inputs[i].Get(), session->vp);
         }
-
-        // なぜか2回実行すると精度上がる (Temporal Hint が効いてる？)
 
         session->ctx->Execute(session->inputs[0uz].buf.get(), session->inputs[1uz].buf.get(),
                               session->outputs[0uz].buf.get(), nullptr, session->costs[0uz].buf.get(), 0u, nullptr,
@@ -1073,7 +1064,7 @@ std::error_code Context::Draw(const Sequence& sequence, const Parameter& param) 
     ComPtr<ID3D11RenderTargetView> rtv;
     result = d3d::device->CreateRenderTargetView(dst_, nullptr, &rtv);
     if (FAILED(result)) {
-        return d3d::ToErrorCode(result).value_or(d3d::Error::kCreateRenderTargetViewFailed);
+        return d3d::ToErrorCode(result, d3d::Error::kCreateRenderTargetViewFailed);
     }
 
     if (const auto ec = Regularize(*session, view.depth.Get(), param); ec != std::error_code{}) {
@@ -1106,7 +1097,7 @@ std::error_code Context::Draw(const Sequence& sequence, const Parameter& param) 
     return Blur(rtv.Get(), inputs, param, session->vp);
 }
 
-std::error_code Render(ID3D11Texture2D* dst, FunctionRef callback) {
+std::error_code Render(ID3D11Texture2D* const dst, const FunctionRef callback) {
     const std::scoped_lock lock(d3d::mutex);
 
     std::error_code ec;

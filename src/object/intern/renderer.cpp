@@ -1,16 +1,21 @@
-#include "src/object/intern/render.hpp"
+module;
 
+#include <d3d11.h>
 #include <wrl/client.h>
 
-#include <mutex>
-
-#include "intern/error/error.hpp"
 #include "shaders/blur.h"
 #include "shaders/fullscreen.h"
 
-namespace {
-namespace renderer = blur::object::renderer;
+module blur.object;
 
+import std;
+
+import blur.error;
+
+import :renderer;
+
+namespace blur::object::renderer {
+namespace {
 using Microsoft::WRL::ComPtr;
 
 namespace d3d {
@@ -50,7 +55,7 @@ void Release() {
     d3d::device.Reset();
 }
 
-[[nodiscard]] std::error_code EnsurePipeline(ID3D11Texture2D* tex) {
+[[nodiscard]] std::error_code EnsurePipeline(ID3D11Texture2D* const tex) {
     {
         ComPtr<ID3D11Device> device;
         tex->GetDevice(&device);
@@ -65,10 +70,10 @@ void Release() {
         d3d::device->GetImmediateContext(&d3d::ctx);
     }
 
-    const auto check = [](HRESULT hr, d3d::Error fallback) -> std::error_code {
+    const auto check = [](const HRESULT hr, const d3d::Error fallback) -> std::error_code {
         if (FAILED(hr)) {
             Release();
-            return d3d::ToErrorCode(hr).value_or(fallback);
+            return d3d::ToErrorCode(hr, fallback);
         }
         return {};
     };
@@ -129,7 +134,7 @@ void Release() {
 
     {
         constexpr D3D11_BUFFER_DESC desc{
-            .ByteWidth = sizeof(renderer::Parameter),
+            .ByteWidth = sizeof(Parameter),
             .Usage = D3D11_USAGE_DYNAMIC,
             .BindFlags = D3D11_BIND_CONSTANT_BUFFER,
             .CPUAccessFlags = D3D11_CPU_ACCESS_WRITE,
@@ -147,21 +152,17 @@ void Release() {
 }
 }  // namespace
 
-namespace blur::object::renderer {
-[[nodiscard]] Context CreateContext(ID3D11Texture2D* dst) { return Context(dst); }
+[[nodiscard]] Context CreateContext(ID3D11Texture2D* const dst) { return Context(dst); }
 
-// subframe_xforms は empty を許さず，あまりにも大きなサイズ (2 GiB?) も認めない．呼び出し側に責任．
 std::error_code Context::Draw(const Target& target, const Parameter& param) const {
     static constexpr ID3D11ShaderResourceView* null_srvs[3uz] = {nullptr, nullptr, nullptr};
-
-    HRESULT result = S_OK;
 
     {
         D3D11_MAPPED_SUBRESOURCE mapped{};
 
-        result = d3d::ctx->Map(d3d::cb.Get(), 0u, D3D11_MAP_WRITE_DISCARD, 0u, &mapped);
-        if (FAILED(result)) {
-            return d3d::ToErrorCode(result).value_or(d3d::Error::kMapBufferFailed);
+        if (const HRESULT result = d3d::ctx->Map(d3d::cb.Get(), 0u, D3D11_MAP_WRITE_DISCARD, 0u, &mapped);
+            FAILED(result)) {
+            return d3d::ToErrorCode(result, d3d::Error::kMapBufferFailed);
         }
 
         std::memcpy(mapped.pData, &param, sizeof(param));
@@ -173,9 +174,9 @@ std::error_code Context::Draw(const Target& target, const Parameter& param) cons
     if (target.trajectory.size() <= d3d::trajectory.capacity) {
         D3D11_MAPPED_SUBRESOURCE mapped{};
 
-        result = d3d::ctx->Map(d3d::trajectory.buf.Get(), 0u, D3D11_MAP_WRITE_DISCARD, 0u, &mapped);
-        if (FAILED(result)) {
-            return d3d::ToErrorCode(result).value_or(d3d::Error::kMapBufferFailed);
+        if (const HRESULT result = d3d::ctx->Map(d3d::trajectory.buf.Get(), 0u, D3D11_MAP_WRITE_DISCARD, 0u, &mapped);
+            FAILED(result)) {
+            return d3d::ToErrorCode(result, d3d::Error::kMapBufferFailed);
         }
 
         std::memcpy(mapped.pData, target.trajectory.data(), target.trajectory.size() * sizeof(Float2x3));
@@ -197,15 +198,13 @@ std::error_code Context::Draw(const Target& target, const Parameter& param) cons
         };
 
         ComPtr<ID3D11Buffer> buf;
-        result = d3d::device->CreateBuffer(&desc, &data, &buf);
-        if (FAILED(result)) {
-            return d3d::ToErrorCode(result).value_or(d3d::Error::kCreateBufferFailed);
+        if (const HRESULT result = d3d::device->CreateBuffer(&desc, &data, &buf); FAILED(result)) {
+            return d3d::ToErrorCode(result, d3d::Error::kCreateBufferFailed);
         }
 
         ComPtr<ID3D11ShaderResourceView> srv;
-        result = d3d::device->CreateShaderResourceView(buf.Get(), nullptr, &srv);
-        if (FAILED(result)) {
-            return d3d::ToErrorCode(result).value_or(d3d::Error::kCreateShaderResourceViewFailed);
+        if (const HRESULT result = d3d::device->CreateShaderResourceView(buf.Get(), nullptr, &srv); FAILED(result)) {
+            return d3d::ToErrorCode(result, d3d::Error::kCreateShaderResourceViewFailed);
         }
 
         d3d::trajectory.buf = std::move(buf);
@@ -214,23 +213,20 @@ std::error_code Context::Draw(const Target& target, const Parameter& param) cons
     }
 
     ComPtr<ID3D11ShaderResourceView> img_srv;
-    result = d3d::device->CreateShaderResourceView(target.image, nullptr, &img_srv);
-    if (FAILED(result)) {
-        return d3d::ToErrorCode(result).value_or(d3d::Error::kCreateShaderResourceViewFailed);
+    if (const HRESULT result = d3d::device->CreateShaderResourceView(target.image, nullptr, &img_srv); FAILED(result)) {
+        return d3d::ToErrorCode(result, d3d::Error::kCreateShaderResourceViewFailed);
     }
 
     ComPtr<ID3D11ShaderResourceView> map_srv;
-    result = d3d::device->CreateShaderResourceView(target.map, nullptr, &map_srv);
-    if (FAILED(result)) {
-        return d3d::ToErrorCode(result).value_or(d3d::Error::kCreateShaderResourceViewFailed);
+    if (const HRESULT result = d3d::device->CreateShaderResourceView(target.map, nullptr, &map_srv); FAILED(result)) {
+        return d3d::ToErrorCode(result, d3d::Error::kCreateShaderResourceViewFailed);
     }
 
     ID3D11ShaderResourceView* const inputs[] = {img_srv.Get(), map_srv.Get(), d3d::trajectory.srv.Get()};
 
     ComPtr<ID3D11RenderTargetView> rtv;
-    result = d3d::device->CreateRenderTargetView(dst_, nullptr, &rtv);
-    if (FAILED(result)) {
-        return d3d::ToErrorCode(result).value_or(d3d::Error::kCreateRenderTargetViewFailed);
+    if (const HRESULT result = d3d::device->CreateRenderTargetView(dst_, nullptr, &rtv); FAILED(result)) {
+        return d3d::ToErrorCode(result, d3d::Error::kCreateRenderTargetViewFailed);
     }
 
     D3D11_TEXTURE2D_DESC desc{};
@@ -261,12 +257,10 @@ std::error_code Context::Draw(const Target& target, const Parameter& param) cons
     return {};
 }
 
-std::error_code Render(ID3D11Texture2D* dst, FunctionRef callback) {
+std::error_code Render(ID3D11Texture2D* const dst, const FunctionRef callback) {
     const std::scoped_lock lock(d3d::mutex);
 
-    std::error_code ec;
-
-    if (ec = EnsurePipeline(dst); ec != std::error_code{}) {
+    if (const auto ec = EnsurePipeline(dst); ec != std::error_code{}) {
         return ec;
     }
 
@@ -282,7 +276,7 @@ std::error_code Render(ID3D11Texture2D* dst, FunctionRef callback) {
 
     d3d::ctx->VSSetShader(d3d::vs.Get(), nullptr, 0u);
 
-    if (ec = callback(CreateContext(dst)); ec != std::error_code{}) {
+    if (const auto ec = callback(CreateContext(dst)); ec != std::error_code{}) {
         Release();
         return ec;
     }

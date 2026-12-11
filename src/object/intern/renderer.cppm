@@ -1,14 +1,14 @@
-#pragma once
+module;
 
-#include <d3d11.h>
+#include <cstdint>  // IWYU pragma: keep
 
-#include <array>
-#include <concepts>
-#include <cstdint>
-#include <memory>
-#include <span>
-#include <system_error>
-#include <type_traits>
+module blur.object:renderer;
+
+import std;
+
+extern "C++" {
+struct ID3D11Texture2D;
+}
 
 namespace blur::object::renderer {
 using Float2x3 = std::array<std::array<float, 3uz>, 2uz>;
@@ -47,20 +47,20 @@ class Context {
   private:
     friend Context CreateContext(ID3D11Texture2D* dst);
 
-    explicit Context(ID3D11Texture2D* dst) : dst_(dst) {}
+    explicit Context(ID3D11Texture2D* const dst) : dst_(dst) {}
 
     ID3D11Texture2D* dst_;
 };
 
-// std::function_ref が MSVC に追加され次第置換
 class FunctionRef {
   public:
     template <typename F>
-        requires(!std::same_as<std::remove_cvref_t<F>, FunctionRef> &&
-                 std::convertible_to<std::invoke_result_t<F&, const Context&>, std::error_code>)
+        requires std::is_object_v<std::remove_reference_t<F>> && (!std::same_as<std::remove_cvref_t<F>, FunctionRef>) &&
+                     std::same_as<std::remove_reference_t<F>, std::remove_cvref_t<F>> &&
+                     std::convertible_to<std::invoke_result_t<F&, const Context&>, std::error_code>
     FunctionRef(F&& f) noexcept  // NOLINT(*-explicit-constructor, cppcoreguidelines-missing-std-forward)
         : ptr_(std::addressof(f)), invoke_([](void* ptr, const Context& ctx) -> std::error_code {
-              return (*static_cast<std::remove_reference_t<F>*>(ptr))(ctx);
+              return std::invoke(*static_cast<std::remove_reference_t<F>*>(ptr), ctx);
           }) {}
 
     [[nodiscard]] std::error_code operator()(const Context& ctx) const { return invoke_(ptr_, ctx); }

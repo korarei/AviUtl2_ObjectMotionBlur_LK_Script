@@ -57,14 +57,21 @@ CheckOptions:
   readability-identifier-naming.FunctionCase: CamelCase
   readability-identifier-naming.FunctionIgnoredRegexp: "^make_error_code$"
   readability-identifier-naming.MethodCase: CamelCase
+  readability-identifier-naming.MethodIgnoredRegexp: '^[a-z][a-z0-9]*(_[a-z0-9]+)*$'
 
   readability-identifier-naming.VariableCase: lower_case
   readability-identifier-naming.ParameterCase: lower_case
+  readability-identifier-naming.ConstantParameterCase: lower_case
+  readability-identifier-naming.ConstantPointerParameterCase: lower_case
+
+  readability-identifier-naming.MemberCase: lower_case
+  readability-identifier-naming.MemberIgnoredRegexp: '^[a-z][a-z0-9]*(_[a-z0-9]+)*_$'
 
   readability-identifier-naming.ClassMemberCase: lower_case
-  readability-identifier-naming.ClassMemberSuffix: _
+  readability-identifier-naming.ClassMemberIgnoredRegexp: '^[a-z][a-z0-9]*(_[a-z0-9]+)*_$'
 
-  readability-identifier-naming.StructMemberCase: lower_case
+  readability-identifier-naming.ConstantMemberCase: lower_case
+  readability-identifier-naming.ConstantMemberIgnoredRegexp: '^[a-z][a-z0-9]*(_[a-z0-9]+)*_$'
 
   readability-identifier-naming.LocalConstantCase: lower_case
   readability-identifier-naming.ConstantCase: CamelCase

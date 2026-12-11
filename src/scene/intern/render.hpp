@@ -68,17 +68,16 @@ class Context {
   private:
     friend Context CreateContext(ID3D11Texture2D* dst);
 
-    explicit Context(ID3D11Texture2D* dst) : dst_(dst) {}
+    explicit Context(ID3D11Texture2D* const dst) : dst_(dst) {}
 
     ID3D11Texture2D* dst_;
 };
 
-// std::function_ref が MSVC に追加され次第置換
 class FunctionRef {
   public:
     template <typename F>
-        requires(!std::same_as<std::remove_cvref_t<F>, FunctionRef> &&
-                 std::convertible_to<std::invoke_result_t<F&, const Context&>, std::error_code>)
+        requires std::convertible_to<std::invoke_result_t<F&, const Context&>, std::error_code> &&
+                     (!std::same_as<std::remove_cvref_t<F>, FunctionRef>)
     FunctionRef(F&& f) noexcept  // NOLINT(*-explicit-constructor, cppcoreguidelines-missing-std-forward)
         : ptr_(std::addressof(f)), invoke_([](void* ptr, const Context& ctx) -> std::error_code {
               return (*static_cast<std::remove_reference_t<F>*>(ptr))(ctx);

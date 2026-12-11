@@ -5,7 +5,7 @@
 .astra/
 .cache/
 
+vcpkg_installed/
+
 build/
 dist/
-
-compile_commands.json

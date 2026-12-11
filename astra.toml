@@ -4,7 +4,7 @@ version = 2
 COMPILER = "clang"
 
 [astra]
-requires-astra = ">=0.10.0"
+requires-astra = ">=0.10.1"
 
 [astra.run]
 release = "au2pkg"
@@ -14,36 +14,50 @@ shell = "pwsh"
 
 [project]
 name = "MotionBlur_K"
-version = "0.1.0"
+version = "2.1.0"
 author = "Korarei"
-requires-aviutl2 = "2.1.18"
+requires-aviutl2 = "2.1.21"
 
 [tasks.fmt]
 run = '''
-clang-format -i (Get-ChildItem -Path intern, src -Recurse -Include *.cpp, *.hpp, *.h).FullName
+#Requires -Version 7.3
+
+clang-format -i (Get-ChildItem -Path intern, src -Recurse -Include *.cpp, *.cppm, *.hpp, *.h).FullName
 '''
 
 [tasks.check]
 run = '''
-clang-format --dry-run --Werror (Get-ChildItem -Path intern, src -Recurse -Include *.cpp, *.hpp, *.h).FullName
-clang-tidy -p . (Get-ChildItem -Path intern, src -Recurse -Include *.cpp).FullName
+#Requires -Version 7.3
+
+clang-format --dry-run --Werror (Get-ChildItem intern, src -Recurse -File -Include *.cpp, *.cppm, *.hpp, *.h).FullName
+Get-ChildItem intern, src -Recurse -File -Include *.cpp, *.cppm | ForEach-Object -Parallel {
+  $ErrorActionPreference = $using:ErrorActionPreference
+  $PSNativeCommandUseErrorActionPreference = $using:PSNativeCommandUseErrorActionPreference
+
+  clang-tidy --quiet -p build/.clangd '--warnings-as-errors=*' $_.FullName
+} -ThrottleLimit ([Math]::Max(1, ([Environment]::ProcessorCount -shr 1)))
 '''
+
+[tasks.clangd]
+depends = ["build"]
 
 [tasks.build]
 hidden = true
-vars = { BINARY_DIR = "${{ BUILD_DIR }}/${{ BUILD_TYPE }}" }
+vars = { OUT_DIR = "build/.clangd", PRESET = "clang-debug" }
 run = '''
-cmake -S . -B "${{ BINARY_DIR }}" --preset ${{ COMPILER }}-${{ BUILD_TYPE }} `
+#Requires -Version 7.3
+
+cmake -S . -B "${{ OUT_DIR }}" --preset ${{ PRESET }} `
   -DPROJECT_VERSION="${{ PROJECT_VERSION }}" `
   -DAVIUTL2_VERSION="${{ AVIUTL2_VERSION }}"
 
-cp "${{ BINARY_DIR }}/compile_commands.json" .
-
-cmake --build "${{ BINARY_DIR }}"
+cmake --build "${{ OUT_DIR }}"
 '''
 
 [builds.aux2]
-depends = ["build"]
+depends = [
+  { task = "build", vars = { OUT_DIR = "${{ BUILD_DIR }}/${{ BUILD_TYPE }}", PRESET = "${{ COMPILER }}-${{ BUILD_TYPE }}" } }
+]
 artifacts = ["${{ BUILD_DIR }}/${{ BUILD_TYPE }}/*.aux2"]
 
 [releases.au2pkg]

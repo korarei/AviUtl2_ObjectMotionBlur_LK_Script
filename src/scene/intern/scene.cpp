@@ -4,14 +4,12 @@
 #include <format>
 #include <utility>
 
-#pragma warning(push)
-#pragma warning(disable : 4201)  // 非標準の無名構造体 (filter2.h FILTER_ITEM_COLOR)
 #include <filter2.h>
-#pragma warning(pop)
 
-#include "intern/aviutl/aviutl.hpp"
 #include "src/scene/intern/instance.hpp"
 #include "src/scene/intern/render.hpp"
+
+import blur.aviutl;
 
 namespace {
 namespace aul = blur::aviutl;
@@ -88,7 +86,7 @@ auto& value = control.value;
 }  // namespace view
 }  // namespace properties
 
-bool Apply(FILTER_PROC_VIDEO* ctx) {
+bool Apply(FILTER_PROC_VIDEO* const ctx) {
     namespace props = properties;
 
     if (ctx->object->width <= 0 || ctx->object->height <= 0) {
@@ -227,7 +225,7 @@ bool Apply(FILTER_PROC_VIDEO* ctx) {
 
     const float amount = std::max(angle / 360.0f, 0.0f);
 
-    const int32_t sample_limit = aul::context::GetEditorState() == aul::context::EditorState::kExporting
+    const int32_t sample_limit = aul::context::GetState() == aul::context::State::kRendering
                                      ? static_cast<int32_t>(props::sampling::render::sample_limit.value)
                                      : static_cast<int32_t>(props::sampling::viewport::sample_limit.value);
 
@@ -246,16 +244,16 @@ bool Apply(FILTER_PROC_VIDEO* ctx) {
         renderer::Render(dst, [&sequence, &param](const renderer::Context& ctx) { return ctx.Draw(sequence, param); });
 
     if (ec != std::error_code{}) {
-        aul::logger::Error(ec.message());
+        aul::logger::Error(ec);
         return false;
     }
 
     return true;
 }
 
-void* Init([[maybe_unused]] int64_t id) { return new Instance{}; }
+void* Init([[maybe_unused]] const int64_t id) { return new Instance{}; }
 
-void Deinit([[maybe_unused]] int64_t id, void* userdata) {
+void Deinit([[maybe_unused]] const int64_t id, void* const userdata) {
     auto* const instance = static_cast<Instance*>(userdata);
     renderer::Remove(instance->id);
     delete instance;
@@ -297,7 +295,7 @@ constinit FILTER_PLUGIN_TABLE desc{
 }  // namespace
 
 namespace blur::scene {
-void Register(HOST_APP_TABLE* host) {
+void Register(HOST_APP_TABLE* const host) {
     host->register_filter_plugin(&desc);
 
     host->register_clear_cache_handler([]([[maybe_unused]] EDIT_SECTION* edit) { renderer::Reset(); });
