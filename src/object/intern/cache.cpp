@@ -121,24 +121,7 @@ std::expected<Stencil, std::error_code> Instance::Update(const FILTER_PROC_VIDEO
         return std::unexpected(layout.error());
     }
 
-    bool should_rebuild = true;
-    if (states_.empty()) {
-        const auto ec = Restore(*layout);
-        if (ec == make_error_code(storage::Error::kRevisionUnavailable)) {
-            blur::aviutl::logger::Error(ec);
-            should_rebuild = false;
-        } else if (ec == make_error_code(storage::Error::kRevisionMismatch) ||
-                   ec == make_error_code(storage::Error::kCountMismatch)) {
-            blur::aviutl::logger::Debug(ec);
-        } else if (ec == make_error_code(storage::Error::kInvalidData) ||
-                   ec == make_error_code(storage::Error::kReadFailed)) {
-            blur::aviutl::logger::Warn(ec);
-        } else if (ec != std::error_code{} && ec != make_error_code(storage::Error::kNoData)) {
-            return std::unexpected(ec);
-        }
-    }
-
-    if (states_.size() != layout->count) {
+    if (const auto ec = states_.empty() ? Restore(*layout) : std::error_code{}; states_.size() != layout->count) {
         if (!states_.empty()) {
             try {
                 blur::aviutl::logger::Debug(
@@ -146,6 +129,15 @@ std::expected<Stencil, std::error_code> Instance::Update(const FILTER_PROC_VIDEO
             } catch (...) {
                 blur::aviutl::logger::Debug(L"object count changed; resetting cache");
             }
+        } else if (ec == make_error_code(storage::Error::kRevisionMismatch) ||
+                   ec == make_error_code(storage::Error::kCountMismatch)) {
+            blur::aviutl::logger::Debug(ec);
+        } else if (ec == make_error_code(storage::Error::kInvalidData) ||
+                   ec == make_error_code(storage::Error::kReadFailed)) {
+            blur::aviutl::logger::Warn(ec);
+        } else if (ec != make_error_code(storage::Error::kNoData) &&
+                   ec != make_error_code(storage::Error::kRevisionUnavailable)) {
+            return std::unexpected(ec);
         }
 
         try {
@@ -158,10 +150,10 @@ std::expected<Stencil, std::error_code> Instance::Update(const FILTER_PROC_VIDEO
             return std::unexpected(make_error_code(error::generic::Error::kUnexpectedException));
         }
 
-        if (should_rebuild) {
-            if (const auto ec = Rebuild(storage_, states_.size(), ctx); ec != std::error_code{}) {
-                blur::aviutl::logger::Warn(ec);
-            }
+        if (ec == make_error_code(storage::Error::kRevisionUnavailable)) {
+            blur::aviutl::logger::Error(ec);
+        } else if (const auto error = Rebuild(storage_, states_.size(), ctx); error != std::error_code{}) {
+            blur::aviutl::logger::Warn(error);
         }
     }
 
