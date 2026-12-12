@@ -85,7 +85,7 @@ std::expected<size_t, std::error_code> Store::ComputeSize() noexcept {
 
 std::error_code Store::Clear(const FILTER_PROC_VIDEO* const ctx) noexcept {
     state_ = State::kDisabled;
-    std::error_code ec;
+    std::error_code ec{};
 
     for (auto& slot : props::internal::slots) {
         if (slot.size == 0) {

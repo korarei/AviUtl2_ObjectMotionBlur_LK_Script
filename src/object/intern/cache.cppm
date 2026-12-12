@@ -40,6 +40,7 @@ class Instance {
     };
 
     [[nodiscard]] static std::expected<Layout, std::error_code> Validate(const FILTER_PROC_VIDEO* ctx) noexcept;
+    [[nodiscard]] std::error_code Init(const Layout& layout, const FILTER_PROC_VIDEO* ctx) noexcept;
     void Persist(size_t idx, const sync::Snapshot& snapshot, const FILTER_PROC_VIDEO* ctx) noexcept;
     [[nodiscard]] std::error_code Restore(const Layout& layout) noexcept;
 

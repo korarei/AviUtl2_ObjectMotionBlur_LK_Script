@@ -1100,7 +1100,7 @@ std::error_code Context::Draw(const Sequence& sequence, const Parameter& param) 
 std::error_code Render(ID3D11Texture2D* const dst, const FunctionRef callback) {
     const std::scoped_lock lock(d3d::mutex);
 
-    std::error_code ec;
+    std::error_code ec{};
 
     if (ec = EnsurePipeline(dst); ec != std::error_code{}) {
         return ec;

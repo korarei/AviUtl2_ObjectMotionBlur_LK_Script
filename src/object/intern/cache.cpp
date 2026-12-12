@@ -121,39 +121,9 @@ std::expected<Stencil, std::error_code> Instance::Update(const FILTER_PROC_VIDEO
         return std::unexpected(layout.error());
     }
 
-    if (const auto ec = states_.empty() ? Restore(*layout) : std::error_code{}; states_.size() != layout->count) {
-        if (!states_.empty()) {
-            try {
-                blur::aviutl::logger::Debug(
-                    std::format(L"object count {} -> {}; resetting cache", states_.size(), layout->count));
-            } catch (...) {
-                blur::aviutl::logger::Debug(L"object count changed; resetting cache");
-            }
-        } else if (ec == make_error_code(storage::Error::kRevisionMismatch) ||
-                   ec == make_error_code(storage::Error::kCountMismatch)) {
-            blur::aviutl::logger::Debug(ec);
-        } else if (ec == make_error_code(storage::Error::kInvalidData) ||
-                   ec == make_error_code(storage::Error::kReadFailed)) {
-            blur::aviutl::logger::Warn(ec);
-        } else if (ec != make_error_code(storage::Error::kNoData) &&
-                   ec != make_error_code(storage::Error::kRevisionUnavailable)) {
+    if (states_.size() != layout->count) {
+        if (const auto ec = Init(*layout, ctx); ec != std::error_code{}) {
             return std::unexpected(ec);
-        }
-
-        try {
-            states_.assign(layout->count, State{});
-        } catch (const std::bad_alloc&) {
-            return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
-        } catch (const std::length_error&) {
-            return std::unexpected(std::make_error_code(std::errc::value_too_large));
-        } catch (...) {
-            return std::unexpected(make_error_code(error::generic::Error::kUnexpectedException));
-        }
-
-        if (ec == make_error_code(storage::Error::kRevisionUnavailable)) {
-            blur::aviutl::logger::Error(ec);
-        } else if (const auto error = Rebuild(storage_, states_.size(), ctx); error != std::error_code{}) {
-            blur::aviutl::logger::Warn(error);
         }
     }
 
@@ -211,6 +181,53 @@ std::expected<Instance::Layout, std::error_code> Instance::Validate(const FILTER
         .idx = static_cast<size_t>(obj.index),
         .len = static_cast<size_t>(obj.frame_total),
     };
+}
+
+std::error_code Instance::Init(const Layout& layout, const FILTER_PROC_VIDEO* const ctx) noexcept {
+    std::error_code ec{};
+
+    if (states_.empty()) {
+        ec = Restore(layout);
+        if (ec == std::error_code{}) {
+            return {};
+        }
+
+        if (ec == make_error_code(storage::Error::kRevisionMismatch) ||
+            ec == make_error_code(storage::Error::kCountMismatch)) {
+            blur::aviutl::logger::Debug(ec);
+        } else if (ec == make_error_code(storage::Error::kInvalidData) ||
+                   ec == make_error_code(storage::Error::kReadFailed)) {
+            blur::aviutl::logger::Warn(ec);
+        } else if (ec != make_error_code(storage::Error::kNoData) &&
+                   ec != make_error_code(storage::Error::kRevisionUnavailable)) {
+            return ec;
+        }
+    } else {
+        try {
+            blur::aviutl::logger::Debug(
+                std::format(L"object count {} -> {}; resetting cache", states_.size(), layout.count));
+        } catch (...) {
+            blur::aviutl::logger::Debug(L"object count changed; resetting cache");
+        }
+    }
+
+    try {
+        states_.assign(layout.count, State{});
+    } catch (const std::bad_alloc&) {
+        return std::make_error_code(std::errc::not_enough_memory);
+    } catch (const std::length_error&) {
+        return std::make_error_code(std::errc::value_too_large);
+    } catch (...) {
+        return make_error_code(error::generic::Error::kUnexpectedException);
+    }
+
+    if (ec == make_error_code(storage::Error::kRevisionUnavailable)) {
+        blur::aviutl::logger::Error(ec);
+    } else if (const auto error = Rebuild(storage_, states_.size(), ctx); error != std::error_code{}) {
+        blur::aviutl::logger::Warn(error);
+    }
+
+    return {};
 }
 
 void Instance::Persist(const size_t idx, const sync::Snapshot& snapshot, const FILTER_PROC_VIDEO* const ctx) noexcept {
