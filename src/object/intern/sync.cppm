@@ -49,11 +49,15 @@ struct Transform {
     Eigen::Vector2f pos = Eigen::Vector2f::Zero();
     Eigen::Vector2f scale = Eigen::Vector2f::Ones();
     float rot = 0.0f;
+
+    bool operator==(const Transform&) const = default;
 };
 
 struct Offset {
     Eigen::Vector2f pivot = Eigen::Vector2f::Zero();
     Transform xform{};
+
+    bool operator==(const Offset&) const = default;
 };
 
 struct Camera {
@@ -65,12 +69,16 @@ struct Camera {
 
     Transform xform{};
     View view = View::kNone;
+
+    bool operator==(const Camera&) const = default;
 };
 
 struct Snapshot {
     double time = 0.0;
     Offset offset{};
     Camera camera{};
+
+    bool operator==(const Snapshot&) const = default;
 };
 
 struct Scan {

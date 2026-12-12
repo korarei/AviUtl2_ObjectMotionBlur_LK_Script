@@ -38,7 +38,9 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
     auto& instance = *static_cast<cache::Instance*>(ctx->userdata);
     const auto stencil = instance.Update(ctx);
     if (!stencil.has_value()) {
-        if (stencil.error() != make_error_code(cache::Error::kTooFewFrames)) {
+        if (stencil.error() == make_error_code(cache::Error::kObjectIdConflict)) {
+            aul::logger::Error(stencil.error());
+        } else if (stencil.error() != make_error_code(cache::Error::kTooFewFrames)) {
             aul::logger::Warn(stencil.error());
         }
 
@@ -46,6 +48,10 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
     }
 
     const auto& [frames, curr] = *stencil;
+    if (!(frames[curr].time >= 0.0)) {
+        aul::logger::Warn(L"no motion data for this frame; skipping blur");
+        return true;
+    }
 
     std::array<sync::Snapshot, 2uz> hold{};
     std::span<const sync::Snapshot, 2uz> input(hold);

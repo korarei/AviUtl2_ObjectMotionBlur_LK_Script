@@ -14,6 +14,7 @@ enum class Error : uint8_t {
     kTooFewFrames = 1,
     kInvalidCount,
     kInvalidIndex,
+    kObjectIdConflict,
 };
 
 [[nodiscard]] std::error_code make_error_code(Error error) noexcept;
@@ -35,8 +36,14 @@ class Instance {
         size_t len;
     };
 
+    struct Identity {
+        int64_t frame;
+        int64_t id;
+    };
+
     struct State {
         std::vector<sync::Snapshot> snapshots;
+        std::optional<Identity> last;
     };
 
     [[nodiscard]] static std::expected<Layout, std::error_code> Validate(const FILTER_PROC_VIDEO* ctx) noexcept;

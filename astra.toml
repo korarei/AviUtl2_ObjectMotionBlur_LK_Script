@@ -16,7 +16,7 @@ shell = "pwsh"
 name = "MotionBlur_K"
 version = "2.1.0"
 author = "Korarei"
-requires-aviutl2 = "2.1.21"
+requires-aviutl2 = "2.1.22"
 
 [tasks.fmt]
 run = '''

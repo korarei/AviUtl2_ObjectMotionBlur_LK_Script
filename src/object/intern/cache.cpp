@@ -32,6 +32,8 @@ class ErrorCategory final : public std::error_category {
                 return "invalid count";
             case Error::kInvalidIndex:
                 return "invalid index";
+            case Error::kObjectIdConflict:
+                return "object ID conflict";
         }
 
         return "unknown error";
@@ -127,7 +129,13 @@ std::expected<Stencil, std::error_code> Instance::Update(const FILTER_PROC_VIDEO
         }
     }
 
-    auto& snapshots = states_[layout->idx].snapshots;
+    auto& [snapshots, last] = states_[layout->idx];
+    const auto frame = static_cast<int64_t>(ctx->object->origin_frame) - ctx->object->frame_s;
+    const bool is_same_frame = last.has_value() && last->frame == frame;
+
+    if (is_same_frame && last->id != ctx->object->id) {
+        return std::unexpected(make_error_code(Error::kObjectIdConflict));
+    }
 
     try {
         snapshots.resize(layout->len, sync::Snapshot{.time = -1.0});
@@ -139,12 +147,33 @@ std::expected<Stencil, std::error_code> Instance::Update(const FILTER_PROC_VIDEO
         return std::unexpected(make_error_code(error::generic::Error::kUnexpectedException));
     }
 
-    const auto frame = static_cast<int64_t>(ctx->object->origin_frame) - ctx->object->frame_s;
     const auto idx = static_cast<size_t>(std::clamp<int64_t>(frame, 0, static_cast<int64_t>(layout->len) - 1));
-    snapshots[idx] = sync::Capture(ctx);
 
-    if (idx >= 1uz && idx <= kSnapshotCount) {
-        Persist((layout->idx * kSnapshotCount) + (idx - 1uz), snapshots[idx], ctx);
+    if (!ctx->scene->is_reference_frame()) {
+        const auto snapshot = sync::Capture(ctx);
+
+        if (is_same_frame) {
+            if (snapshots[idx] != snapshot) {
+                blur::aviutl::logger::Warn(L"frame data mismatch; cached frames may be outdated");
+            }
+        } else if (last.has_value() && frame >= 1 && frame != last->frame + 1) {
+            try {
+                blur::aviutl::logger::Warn(
+                    std::format(L"non-consecutive frames; expected {}, got {}", last->frame + 1, frame));
+            } catch (...) {
+                blur::aviutl::logger::Warn(L"non-consecutive frames");
+            }
+        }
+
+        snapshots[idx] = snapshot;
+        last = Identity{
+            .frame = frame,
+            .id = ctx->object->id,
+        };
+
+        if (idx >= 1uz && idx <= kSnapshotCount) {
+            Persist((layout->idx * kSnapshotCount) + (idx - 1uz), snapshots[idx], ctx);
+        }
     }
 
     const size_t curr = std::min(idx, 2uz);
