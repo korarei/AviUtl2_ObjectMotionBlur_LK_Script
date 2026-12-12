@@ -25,10 +25,11 @@ class ErrorCategory final : public std::error_category {
     [[nodiscard]] const char* name() const noexcept override { return "blur.object.sync"; }
 
     [[nodiscard]] std::string message(const int condition) const override {
-        // NOLINTNEXTLINE(readability-trivial-switch)
         switch (static_cast<Error>(condition)) {
             case Error::kGetOutputImageParamFailed:
                 return "failed to get object transform";
+            case Error::kNonFiniteValue:
+                return "non-finite value";
         }
 
         return "unknown error";
@@ -37,7 +38,7 @@ class ErrorCategory final : public std::error_category {
 
 constinit const ErrorCategory kErrorCategory{};
 
-[[nodiscard]] Camera ComputeCamera(const FILTER_PROC_VIDEO* const ctx, const double time) noexcept {
+[[nodiscard]] Camera ComputeCamera(const FILTER_PROC_VIDEO* const ctx) noexcept {
     switch (ctx->get_camera_mode()) {
         case CAMERA_MODE::OFF:
             return {.view = Camera::View::kNone};
@@ -47,71 +48,62 @@ constinit const ErrorCategory kErrorCategory{};
             break;
     }
 
-    auto* const obj = ctx->get_camera_control_object();
-    auto* const fx = obj != nullptr ? ctx->edit->get_effect_handle(obj, 0) : nullptr;
-    if (fx == nullptr || ctx->scene->height <= 0) {
+    CAMERA_PARAM param{};
+    if (!ctx->get_camera_param(&param, sizeof(param)) || param.distance <= 0.0f) {
         return {.view = Camera::View::kNone};
     }
 
-    const double frame = static_cast<double>(ctx->object->frame_s) +
-                         (time * (static_cast<double>(ctx->scene->rate) / ctx->scene->scale));
+    const auto normalize = [](Eigen::Vector3f& v) noexcept {
+        const float len = v.norm();
 
-    const auto read = [&](const wchar_t* const name, const float fallback = 0.0f) noexcept -> float {
-        double val = 0.0;
-        if (ctx->edit->get_effect_track_value(fx, name, frame, &val)) {
-            return NumericCast<float>(val);
+        if (!std::isfinite(len) || len <= kEpsilon) {
+            return false;
         }
 
-        try {
-            blur::aviutl::logger::Warn(
-                std::format(L"failed to get '{}' from 'カメラ制御'; assuming {}", name, fallback));
-        } catch (...) {
-            blur::aviutl::logger::Warn(L"failed to get camera track; using fallback");
-        }
+        v *= 1.0f / len;
 
-        return fallback;
+        return true;
     };
 
-    const Eigen::Vector3f pos{read(L"X"), read(L"Y"), read(L"Z", -1024.0f)};
-    const float tilt = read(L"傾き") / 360.0f;
-    const float fov = read(L"視野角");
-    if (fov < -kEpsilon || fov >= 180.0f - kEpsilon) {
+    const Eigen::Vector3f pos{param.pos.x, param.pos.y, param.pos.z};
+
+    Eigen::Vector3f forward = Eigen::Vector3f{param.target.x, param.target.y, param.target.z} - pos;
+    if (!normalize(forward)) {
         return {.view = Camera::View::kNone};
     }
 
-    Eigen::Vector3f forward = Eigen::Vector3f{read(L"目標X"), read(L"目標Y"), read(L"目標Z")} - pos;
-    if (const float len = forward.norm(); std::isfinite(len) && len > kEpsilon) {
-        forward /= len;
-    } else {
+    const float depth = -forward.dot(pos);
+    if (!std::isfinite(depth) || depth <= kEpsilon) {
         return {.view = Camera::View::kNone};
     }
 
-    const float depth = forward.dot(-pos);
-    if (depth <= kEpsilon) {
+    Eigen::Vector3f right = forward.cross(Eigen::Vector3f{param.up.x, param.up.y, param.up.z});
+    if (!normalize(right)) {
         return {.view = Camera::View::kNone};
-    }
-
-    Eigen::Vector3f right = Eigen::Vector3f::UnitY().cross(forward);
-    if (const float len = right.norm(); len > kEpsilon) {
-        right /= len;
-    } else {
-        right = Eigen::Vector3f::UnitX();
     }
 
     const Eigen::Vector3f down = forward.cross(right);
-    const Eigen::Matrix2f roll = blur::math::SinCos(tilt).ToMatrix();
-    const Eigen::Vector2f proj_x = roll * Eigen::Vector2f(right.x(), down.x());
-    const float scale = (fov > kEpsilon ? (static_cast<float>(ctx->scene->height) * 0.5f) /
-                                              std::tan(fov * (std::numbers::pi_v<float> / 360.0f))
-                                        : 1024.0f) /
-                        depth;
+    Eigen::Vector2f proj_x_axis{right.x(), down.x()};
+    Eigen::Vector2f proj_origin{-right.dot(pos), -down.dot(pos)};
+    const float tilt = param.angle / 360.0f;
+    if (tilt != 0.0f) {
+        const Eigen::Matrix2f roll = blur::math::SinCos(tilt).ToMatrix();
+        proj_x_axis = roll * proj_x_axis;
+        proj_origin = roll * proj_origin;
+    }
+
+    const float scale = param.distance / depth;
+    proj_origin *= scale;
+    if (!std::isfinite(scale) || scale <= 0.0f || !proj_origin.allFinite()) {
+        return {.view = Camera::View::kNone};
+    }
 
     return {
         .xform =
             {
-                .pos = (roll * Eigen::Vector2f(right.dot(-pos), down.dot(-pos))) * scale,
+                .pos = proj_origin,
                 .scale = Eigen::Vector2f::Constant(scale),
-                .rot = proj_x.squaredNorm() > (kEpsilon * kEpsilon) ? blur::math::Atan2(proj_x) : tilt,
+                .rot = proj_x_axis.squaredNorm() > (kEpsilon * kEpsilon) ? blur::math::Atan2(proj_x_axis) : tilt,
             },
         .view = Camera::View::kCamera,
     };
@@ -135,7 +127,7 @@ Snapshot Capture(const FILTER_PROC_VIDEO* const ctx) noexcept {
                         .rot = ctx->param->rz / 360.0f,
                     },
             },
-        .camera = ComputeCamera(ctx, time),
+        .camera = ComputeCamera(ctx),
     };
 }
 }  // namespace blur::object::sync

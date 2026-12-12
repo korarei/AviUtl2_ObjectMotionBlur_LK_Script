@@ -94,7 +94,7 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
     }
 
     if (ctx->object->num != 1) {
-        aul::logger::Error(L"This effect only supports a single object");
+        aul::logger::Error(L"only one object supported");
         return false;
     }
 
@@ -113,8 +113,7 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
         auto* const object = ctx->edit->find_object(ctx->object->effect_layer, frame);
 
         if (object == nullptr) {
-            aul::logger::Error(
-                std::format(L"No object exists at layer {}, frame {}", ctx->object->effect_layer + 1, frame));
+            aul::logger::Error(std::format(L"no object at layer {}, frame {}", ctx->object->effect_layer + 1, frame));
             return false;
         }
 
@@ -127,7 +126,7 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
     }
 
     if (!ctx->copy_image_resource(L"resource:reference", nullptr)) {
-        aul::logger::Error(L"Failed to copy image 'object' to image 'resource:reference'");
+        aul::logger::Error(L"failed to copy image 'object' to 'resource:reference'");
         return false;
     }
 
@@ -143,13 +142,13 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
             constexpr PIXEL_RGBA opaque{255, 255, 255, 255};
             ctx->create_image_resource(L"resource:depth", &opaque, 1, 1);
         } else if (ctx->get_image_object(depth_layer, 0.0) == nullptr) {
-            aul::logger::Error(std::format(L"No object exists at layer {}, frame {}", depth_layer + 1, frame));
+            aul::logger::Error(std::format(L"no object at layer {}, frame {}", depth_layer + 1, frame));
             return false;
         } else {
             const auto src = std::format(L"layer:{}+", depth_layer);
 
             if (!ctx->copy_image_resource(L"resource:depth", src.c_str())) {
-                aul::logger::Error(std::format(L"Failed to copy image '{}' to image 'resource:depth'", src));
+                aul::logger::Error(std::format(L"failed to copy image '{}' to 'resource:depth'", src));
                 return false;
             }
         }
@@ -201,7 +200,7 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
                                    ctx->object->height);
     } else {
         if (!ctx->copy_image_resource(L"resource:target", nullptr)) {
-            aul::logger::Error(L"Failed to copy image 'object' to image 'resource:target'");
+            aul::logger::Error(L"failed to copy image 'object' to 'resource:target'");
             return false;
         }
     }
@@ -219,7 +218,7 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
 
     if (dst == nullptr || sequence.inputs[0uz] == nullptr || sequence.inputs[1uz] == nullptr ||
         sequence.depth == nullptr) {
-        aul::logger::Error(L"Failed to get 'ID3D11Texture2D' pointers");
+        aul::logger::Error(L"failed to get 'ID3D11Texture2D' pointers");
         return false;
     }
 

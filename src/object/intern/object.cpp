@@ -106,12 +106,12 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
         if (props::resize.value) {
             const auto size = metrics.box.sizes().array().ceil();
             if (!size.allFinite() || !metrics.box.min().allFinite()) {
-                aul::logger::Error(L"Image bounds are not finite");
+                aul::logger::Error(L"non-finite image bounds");
                 return false;
             }
 
             if ((size > 16384.0f).any()) {
-                aul::logger::Warn(L"Image size exceeds maximum limit of 16384x16384");
+                aul::logger::Warn(L"image size exceeds 16384x16384");
 
                 resolution = size.cwiseMin(16384.0f);
                 origin = metrics.box.min() + ((size.matrix() - resolution) * 0.5f);
@@ -127,7 +127,7 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
         }
 
         if (!ctx->copy_image_resource(L"resource:image", nullptr)) {
-            aul::logger::Error(L"Failed to copy image 'object' to 'resource:image'");
+            aul::logger::Error(L"failed to copy image 'object' to 'resource:image'");
             return false;
         }
 
@@ -141,13 +141,13 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
 
                 if (!path.empty()) {
                     if (!ctx->edit->is_support_media_file(props::tint::image::file.value, false)) {
-                        aul::logger::Error(std::format(L"Unsupported image file format: '{}'", path));
+                        aul::logger::Error(std::format(L"unsupported image file format: '{}'", path));
                         return false;
                     }
 
                     const auto src = std::format(L"image:{}", path);
                     if (!ctx->copy_image_resource(L"resource:map", src.c_str())) {
-                        aul::logger::Error(std::format(L"Failed to copy image '{}' to 'resource:map'", src));
+                        aul::logger::Error(std::format(L"failed to copy image '{}' to 'resource:map'", src));
                         return false;
                     }
                 } else {
@@ -164,13 +164,13 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
                 if (map_layer < 0 || map_layer == ctx->object->layer) {
                     ctx->create_image_resource(L"resource:map", &clear, 1, 1);
                 } else if (ctx->get_image_object(map_layer, 0.0) == nullptr) {
-                    aul::logger::Error(std::format(L"No object exists at layer {}, frame {}", map_layer + 1,
+                    aul::logger::Error(std::format(L"no object at layer {}, frame {}", map_layer + 1,
                                                    ctx->object->frame_s + ctx->object->frame));
                     return false;
                 } else {
                     const auto src = std::format(L"layer:{}+", map_layer);
                     if (!ctx->copy_image_resource(L"resource:map", src.c_str())) {
-                        aul::logger::Error(std::format(L"Failed to copy image '{}' to image 'resource:map'", src));
+                        aul::logger::Error(std::format(L"failed to copy image '{}' to 'resource:map'", src));
                         return false;
                     }
                 }
@@ -184,7 +184,7 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
         auto* const map = ctx->get_image_resource_texture2d(L"resource:map");
 
         if (img == nullptr || dst == nullptr || map == nullptr) {
-            aul::logger::Error(L"Failed to get 'ID3D11Texture2D' pointers");
+            aul::logger::Error(L"failed to get 'ID3D11Texture2D' pointers");
             return false;
         }
 

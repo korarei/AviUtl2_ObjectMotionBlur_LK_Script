@@ -43,6 +43,7 @@ concept ForEachCallback = requires(const Fn& fn, Arg&& arg) {
 
 enum class Error : uint8_t {
     kGetOutputImageParamFailed = 1u,
+    kNonFiniteValue,
 };
 
 struct Transform {
@@ -418,14 +419,21 @@ template <size_t N>
                 }
 
                 const auto& offset = snapshot.offset;
+
+                const Eigen::Vector2f pivot = Eigen::Vector2f(base.cx, base.cy) + offset.pivot;
+                const Eigen::Vector2f pos = Eigen::Vector2f(base.x, base.y) + offset.xform.pos;
                 const Eigen::Vector2f scale = Eigen::Vector2f(base.sx, base.sy).cwiseProduct(offset.xform.scale);
+                if (!pivot.allFinite() || !pos.allFinite() || !scale.allFinite()) {
+                    return std::unexpected(make_error_code(Error::kNonFiniteValue));
+                }
+
                 if ((scale.array() < 0.0f).any()) {
                     blur::aviutl::logger::Warn(L"negative scale is unsupported; clamping");
                 }
 
-                result->pivot(key)[idx] = Eigen::Vector2f(base.cx, base.cy) + offset.pivot;
+                result->pivot(key)[idx] = pivot;
                 result->target(key)[idx] = {
-                    .pos = -(Eigen::Vector2f(base.x, base.y) + offset.xform.pos),
+                    .pos = -pos,
                     .scale = scale.cwiseMax(kEpsilon).cwiseInverse(),
                     .rot = -((base.rz / 360.0f) + offset.xform.rot),
                 };

@@ -376,28 +376,28 @@ class ErrorCategory final : public std::error_category {
     [[nodiscard]] std::string message(const int condition) const override {
         switch (static_cast<Error>(condition)) {
             case Error::kOpticalFlowUnavailable:
-                return "NVIDIA Optical Flow is not available";
+                return "NVIDIA Optical Flow unavailable";
             case Error::kInvalidOpticalFlowCall:
-                return "NVIDIA Optical Flow API was called in an invalid order";
+                return "invalid NVIDIA Optical Flow API call order";
             case Error::kFlowAlreadyConsumed:
-                return "Optical flow has already been consumed";
+                return "optical flow already consumed";
             case Error::kIncompatibleOpticalFlowVersion:
-                return "NVIDIA Optical Flow API version is incompatible";
+                return "incompatible NVIDIA Optical Flow API version";
             case Error::kOpticalFlowNotInitialized:
-                return "NVIDIA Optical Flow is not initialized";
+                return "NVIDIA Optical Flow not initialized";
             case Error::kOpticalFlowInternalError:
-                return "NVIDIA Optical Flow reported an internal error";
+                return "internal NVIDIA Optical Flow error";
             case Error::kOpticalFlowDirect3DFailed:
                 return "Direct3D operation in NVIDIA Optical Flow failed";
             case Error::kUnknownOpticalFlowException:
-                return "Unknown NVIDIA Optical Flow exception";
+                return "unknown NVIDIA Optical Flow exception";
             case Error::kNoSupportedOutputGridSize:
-                return "No supported NVIDIA Optical Flow output grid size was found";
+                return "no supported NVIDIA Optical Flow output grid size";
             case Error::kRegisterOpticalFlowInputTextureFailed:
-                return "Failed to register NVIDIA Optical Flow input texture";
+                return "failed to register NVIDIA Optical Flow input texture";
         }
 
-        return "Unknown NVIDIA Optical Flow error";
+        return "unknown NVIDIA Optical Flow error";
     }
 };
 
