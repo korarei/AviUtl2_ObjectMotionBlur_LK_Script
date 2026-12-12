@@ -17,11 +17,6 @@ struct Sampler;
 }
 
 namespace blur::object::frame {
-enum class Order : uint8_t {
-    kForward = 0u,
-    kReverse,
-};
-
 constexpr size_t kFixedEmptyCapacity = 5uz;
 
 template <size_t N>
@@ -30,6 +25,11 @@ concept FixedExtent = N > 0uz && N != std::dynamic_extent;
 template <typename Fn, typename Series>
 concept Consumer = requires(const Fn& fn, const Series& series) {
     { std::invoke(fn, series) } noexcept -> std::same_as<void>;
+};
+
+enum class Order : uint8_t {
+    kForward = 0u,
+    kReverse,
 };
 
 struct Transform {

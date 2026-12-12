@@ -14,11 +14,23 @@ import std;
 import :props;
 
 namespace blur::object::storage {
+template <typename Byte>
+    requires std::same_as<std::remove_const_t<Byte>, std::byte>
+class Cursor;
+
+using Reader = Cursor<const std::byte>;
+using Writer = Cursor<std::byte>;
+
 inline constexpr size_t kSlotBytes = 16000uz;
 inline constexpr size_t kCapacity = kSlotBytes * props::internal::slots.size();
 
 template <size_t Bytes>
 concept TransferSize = Bytes > 0uz && Bytes <= kCapacity;
+
+template <typename Fn, typename C>
+concept Processor = requires(const Fn& fn, C& cursor) {
+    { std::invoke(fn, cursor) } noexcept -> std::same_as<std::error_code>;
+};
 
 enum class Error : uint8_t {
     kUnavailable = 1u,
@@ -36,18 +48,6 @@ enum class Error : uint8_t {
 };
 
 [[nodiscard]] std::error_code make_error_code(Error error) noexcept;
-
-template <typename Byte>
-    requires std::same_as<std::remove_const_t<Byte>, std::byte>
-class Cursor;
-
-using Reader = Cursor<const std::byte>;
-using Writer = Cursor<std::byte>;
-
-template <typename Fn, typename C>
-concept Processor = requires(const Fn& fn, C& cursor) {
-    { std::invoke(fn, cursor) } noexcept -> std::same_as<std::error_code>;
-};
 
 template <typename Byte>
     requires std::same_as<std::remove_const_t<Byte>, std::byte>

@@ -19,8 +19,6 @@ enum class Error : uint8_t {
     kSnapshotUnavailable,
 };
 
-[[nodiscard]] std::error_code make_error_code(Error error) noexcept;
-
 class Instance {
   public:
     [[nodiscard]] std::expected<frame::Stencil, std::error_code> Update(const FILTER_PROC_VIDEO* ctx) noexcept;
@@ -84,6 +82,8 @@ class Instance {
     Collection collection_;
     storage::Store storage_;
 };
+
+[[nodiscard]] std::error_code make_error_code(Error error) noexcept;
 }  // namespace blur::object::cache
 
 template <>

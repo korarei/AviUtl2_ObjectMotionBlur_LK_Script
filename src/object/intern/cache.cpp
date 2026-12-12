@@ -21,6 +21,28 @@ import :sync;
 
 namespace blur::object::cache {
 namespace {
+constexpr size_t kHeaderBytes = sizeof(uint32_t);
+constexpr size_t kPivotBytes = 2uz * sizeof(float);
+constexpr size_t kTransformBytes = 5uz * sizeof(float);
+constexpr size_t kSnapshotBytes = sizeof(double) + kPivotBytes + (2uz * kTransformBytes) + sizeof(frame::Camera::View);
+constexpr size_t kSnapshotCount = 2uz;
+constexpr size_t kObjectBytes = kSnapshotBytes * kSnapshotCount;
+
+static_assert(std::numeric_limits<int>::max() <= (std::numeric_limits<size_t>::max() - kHeaderBytes) / kObjectBytes);
+
+static_assert(std::numeric_limits<float>::is_iec559 && sizeof(float) == 4uz);
+static_assert(std::numeric_limits<double>::is_iec559 && sizeof(double) == 8uz);
+static_assert(std::endian::native == std::endian::little);
+
+template <typename T>
+concept Serializable = (std::integral<T> && !std::same_as<std::remove_cv_t<T>, bool>) || std::floating_point<T>;
+
+template <typename T>
+concept Cursor = std::same_as<T, storage::Writer> || std::same_as<T, storage::Reader>;
+
+template <Cursor C, typename T>
+using TransferRef = std::conditional_t<std::same_as<C, storage::Writer>, const T&, T&>;
+
 class ErrorCategory final : public std::error_category {
   public:
     [[nodiscard]] const char* name() const noexcept override { return "blur.object.cache"; }
@@ -46,28 +68,6 @@ class ErrorCategory final : public std::error_category {
 };
 
 constinit const ErrorCategory kErrorCategory{};
-
-constexpr size_t kHeaderBytes = sizeof(uint32_t);
-constexpr size_t kPivotBytes = 2uz * sizeof(float);
-constexpr size_t kTransformBytes = 5uz * sizeof(float);
-constexpr size_t kSnapshotBytes = sizeof(double) + kPivotBytes + (2uz * kTransformBytes) + sizeof(frame::Camera::View);
-constexpr size_t kSnapshotCount = 2uz;
-constexpr size_t kObjectBytes = kSnapshotBytes * kSnapshotCount;
-
-static_assert(std::numeric_limits<int>::max() <= (std::numeric_limits<size_t>::max() - kHeaderBytes) / kObjectBytes);
-
-static_assert(std::numeric_limits<float>::is_iec559 && sizeof(float) == 4uz);
-static_assert(std::numeric_limits<double>::is_iec559 && sizeof(double) == 8uz);
-static_assert(std::endian::native == std::endian::little);
-
-template <typename T>
-concept Serializable = (std::integral<T> && !std::same_as<std::remove_cv_t<T>, bool>) || std::floating_point<T>;
-
-template <typename T>
-concept Cursor = std::same_as<T, storage::Writer> || std::same_as<T, storage::Reader>;
-
-template <Cursor C, typename T>
-using TransferRef = std::conditional_t<std::same_as<C, storage::Writer>, const T&, T&>;
 
 template <Serializable... Ts>
 [[nodiscard]] bool TransferLE(storage::Writer& dst, const Ts&... vals) noexcept {

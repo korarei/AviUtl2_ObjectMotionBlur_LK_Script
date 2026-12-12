@@ -23,8 +23,6 @@ enum class Error : uint8_t {
     kRegisterOpticalFlowInputTextureFailed,
 };
 
-std::error_code make_error_code(Error error) noexcept;
-
 struct Sequence {
     std::array<ID3D11Texture2D*, 2uz> inputs{};
     ID3D11Texture2D* depth = nullptr;
@@ -39,9 +37,6 @@ struct ID {
 };
 
 static_assert(sizeof(ID) == sizeof(uint64_t));
-
-void Add(const ID& id);
-void Remove(const ID& id);
 
 struct Parameter {
     ID id{};
@@ -89,6 +84,11 @@ class FunctionRef {
     void* ptr_;
     std::error_code (*invoke_)(void*, const Context&);
 };
+
+std::error_code make_error_code(Error error) noexcept;
+
+void Add(const ID& id);
+void Remove(const ID& id);
 
 [[nodiscard]] std::error_code Render(ID3D11Texture2D* dst, FunctionRef callback);
 

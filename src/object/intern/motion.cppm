@@ -21,6 +21,15 @@ concept CoefficientVector =
 template <typename T>
 concept Coefficient = std::same_as<T, float> || CoefficientVector<T>;
 
+template <size_t Curr, size_t N>
+concept ValidStencil = N >= 1uz && N <= 3uz && Curr < N;
+
+template <typename Fn, typename T>
+concept Projection = requires(const Fn& fn, const T& val) {
+    { fn(val) } noexcept;
+    requires CoefficientVector<std::remove_cvref_t<decltype(fn(val))>>;
+};
+
 template <Coefficient T>
 struct Quadratic {
     T c0;
@@ -71,20 +80,15 @@ struct Trajectory {
     float duration = 0.0f;
 };
 
+[[nodiscard]] Sweep MeasureSweep(const Trajectory& trajectory, int samples);
+
+void SampleTransforms(const Trajectory& trajectory, std::span<Float2x3> output);
+
 void AppendTransform(Eigen::AffineCompact2f& xform, const Eigen::Vector2f& pos, const Eigen::Vector2f& scale,
                      const float rot) noexcept {
     xform.translate(-pos);
     xform.linear() *= blur::math::SinCos(-rot).ToMatrix() * scale.cwiseInverse().asDiagonal();
 }
-
-template <size_t Curr, size_t N>
-concept ValidStencil = N >= 1uz && N <= 3uz && Curr < N;
-
-template <typename Fn, typename T>
-concept Projection = requires(const Fn& fn, const T& val) {
-    { fn(val) } noexcept;
-    requires CoefficientVector<std::remove_cvref_t<decltype(fn(val))>>;
-};
 
 template <CoefficientVector T>
 [[nodiscard]] T ClampDelta(const T& delta, const T& limit) noexcept {
@@ -173,8 +177,4 @@ template <size_t Curr, size_t N>
     }
     return trajectory;
 }
-
-[[nodiscard]] Sweep MeasureSweep(const Trajectory& trajectory, int samples);
-
-void SampleTransforms(const Trajectory& trajectory, std::span<Float2x3> output);
 }  // namespace blur::object::motion

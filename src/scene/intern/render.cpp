@@ -408,6 +408,8 @@ class ErrorCategory final : public std::error_category {
     }
 };
 
+constinit const ErrorCategory kErrorCategory{};
+
 [[nodiscard]] std::error_code ToErrorCode(const NV_OF_STATUS status) noexcept {
     switch (status) {
         case NV_OF_SUCCESS:
@@ -435,8 +437,6 @@ class ErrorCategory final : public std::error_category {
     }
     return Error::kOpticalFlowInternalError;
 }
-
-constinit const ErrorCategory kErrorCategory{};
 
 [[nodiscard]] std::expected<Session, std::error_code> CreateSession(const ID& id) {
     Session session;
