@@ -2,11 +2,9 @@ module;
 
 #include <windows.h>
 
-#include <cstdint>  // IWYU pragma: keep
-
 export module blur.error;
 
-import std;
+import std.compat;
 
 export namespace blur::error::generic {
 enum class Error : uint8_t {

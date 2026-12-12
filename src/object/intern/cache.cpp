@@ -15,6 +15,7 @@ import blur.aviutl;
 import blur.error;
 
 import :cache;
+import :frame;
 import :storage;
 import :sync;
 
@@ -34,6 +35,10 @@ class ErrorCategory final : public std::error_category {
                 return "invalid index";
             case Error::kObjectIdConflict:
                 return "object ID conflict";
+            case Error::kLengthMismatch:
+                return "stored frame count mismatch";
+            case Error::kSnapshotUnavailable:
+                return "snapshot unavailable";
         }
 
         return "unknown error";
@@ -42,11 +47,14 @@ class ErrorCategory final : public std::error_category {
 
 constinit const ErrorCategory kErrorCategory{};
 
+constexpr size_t kHeaderBytes = sizeof(uint32_t);
 constexpr size_t kPivotBytes = 2uz * sizeof(float);
 constexpr size_t kTransformBytes = 5uz * sizeof(float);
-constexpr size_t kSnapshotBytes = sizeof(double) + kPivotBytes + (2uz * kTransformBytes) + sizeof(sync::Camera::View);
+constexpr size_t kSnapshotBytes = sizeof(double) + kPivotBytes + (2uz * kTransformBytes) + sizeof(frame::Camera::View);
 constexpr size_t kSnapshotCount = 2uz;
 constexpr size_t kObjectBytes = kSnapshotBytes * kSnapshotCount;
+
+static_assert(std::numeric_limits<int>::max() <= (std::numeric_limits<size_t>::max() - kHeaderBytes) / kObjectBytes);
 
 static_assert(std::numeric_limits<float>::is_iec559 && sizeof(float) == 4uz);
 static_assert(std::numeric_limits<double>::is_iec559 && sizeof(double) == 8uz);
@@ -72,64 +80,93 @@ template <Serializable... Ts>
 }
 
 template <Cursor C>
-[[nodiscard]] bool TransferTransform(C& cursor, TransferRef<C, sync::Transform> xform) noexcept {
+[[nodiscard]] bool TransferTransform(C& cursor, TransferRef<C, frame::Transform> xform) noexcept {
     return TransferLE(cursor, xform.pos.x(), xform.pos.y(), xform.scale.x(), xform.scale.y(), xform.rot);
 }
 
 template <Cursor C>
-[[nodiscard]] bool TransferSnapshot(C& cursor, TransferRef<C, sync::Snapshot> snapshot) noexcept {
-    auto view = std::to_underlying(snapshot.camera.view);
-    if (!TransferLE(cursor, snapshot.time, snapshot.offset.pivot.x(), snapshot.offset.pivot.y()) ||
-        !TransferTransform(cursor, snapshot.offset.xform) || !TransferLE(cursor, view) ||
-        !TransferTransform(cursor, snapshot.camera.xform)) {
+[[nodiscard]] bool TransferFields(C& cursor, TransferRef<C, double> time, TransferRef<C, frame::Offset> offset,
+                                  TransferRef<C, frame::Camera> camera) noexcept {
+    auto view = std::to_underlying(camera.view);
+    if (!TransferLE(cursor, time, offset.pivot.x(), offset.pivot.y()) || !TransferTransform(cursor, offset.xform) ||
+        !TransferLE(cursor, view) || !TransferTransform(cursor, camera.xform)) {
         return false;
     }
 
     if constexpr (std::same_as<C, storage::Reader>) {
-        using View = sync::Camera::View;
-        snapshot.camera.view = view <= std::to_underlying(View::kUser) ? static_cast<View>(view) : View::kNone;
+        camera.view = view <= std::to_underlying(frame::Camera::View::kUser) ? static_cast<frame::Camera::View>(view)
+                                                                             : frame::Camera::View::kNone;
     }
 
     return true;
 }
 
-[[nodiscard]] std::error_code Rebuild(storage::Store& store, const size_t count,
+[[nodiscard]] bool TransferSnapshot(storage::Writer& dst, const frame::Snapshot& snapshot) noexcept {
+    return TransferFields(dst, snapshot.time(), snapshot.offset(), snapshot.camera());
+}
+
+[[nodiscard]] std::error_code Rebuild(storage::Store& store, const size_t count, const size_t len,
                                       const FILTER_PROC_VIDEO* const ctx) noexcept {
-    static const auto bytes = storage::Store::Encode<kObjectBytes>([](storage::Writer& writer) noexcept {
-        const sync::Snapshot empty{.time = -1.0};
-        for (size_t i = 0uz; i < kSnapshotCount; ++i) {
-            if (!TransferSnapshot(writer, empty)) {
-                return false;
+    static const auto bytes =
+        storage::Writer::Encode<kObjectBytes>([](storage::Writer& dst) noexcept -> std::error_code {
+            const frame::Snapshot empty{};
+
+            for (size_t i = 0uz; i < kSnapshotCount; ++i) {
+                if (!TransferSnapshot(dst, empty)) {
+                    return storage::Error::kWriteFailed;
+                }
+            }
+
+            return {};
+        });
+
+    if (!bytes.has_value()) {
+        return bytes.error();
+    }
+
+    const auto fill = [count, len](storage::Writer& dst) noexcept -> std::error_code {
+        if (!TransferLE(dst, static_cast<uint32_t>(len))) {
+            return storage::Error::kWriteFailed;
+        }
+
+        for (size_t i = 0uz; i < count; ++i) {
+            if (!dst.Transfer(std::span{*bytes})) {
+                return storage::Error::kWriteFailed;
             }
         }
 
-        return true;
-    });
-
-    const auto fill = [](storage::Writer& dst) noexcept {
-        return bytes.has_value() && dst.Transfer(std::span{*bytes});
+        return {};
     };
 
-    return store.Rebuild<kObjectBytes>(ctx, fill, count);
+    return store.Rebuild(kHeaderBytes + (count * kObjectBytes), ctx, fill);
 }
 }  // namespace
 
 std::error_code make_error_code(const Error error) noexcept { return {static_cast<int>(error), kErrorCategory}; }
 
-std::expected<Stencil, std::error_code> Instance::Update(const FILTER_PROC_VIDEO* const ctx) noexcept {
+std::expected<frame::Stencil, std::error_code> Instance::Update(const FILTER_PROC_VIDEO* const ctx) noexcept {
+    if (ctx->object->frame_total == 1 && collection_.len() != 1uz) {
+        if (const auto ec = storage_.Clear(ctx); ec != std::error_code{}) {
+            collection_ = {};
+            return std::unexpected(ec);
+        }
+
+        collection_.Clear();
+    }
+
     const auto layout = Validate(ctx);
 
     if (!layout.has_value()) {
         return std::unexpected(layout.error());
     }
 
-    if (states_.size() != layout->count) {
+    if (collection_.len() != layout->len || collection_.size() != layout->count) {
         if (const auto ec = Init(*layout, ctx); ec != std::error_code{}) {
             return std::unexpected(ec);
         }
     }
 
-    auto& [snapshots, last] = states_[layout->idx];
+    auto& [snapshots, last] = collection_.state(layout->idx);
     const auto frame = static_cast<int64_t>(ctx->object->origin_frame) - ctx->object->frame_s;
     const bool is_same_frame = last.has_value() && last->frame == frame;
 
@@ -138,7 +175,7 @@ std::expected<Stencil, std::error_code> Instance::Update(const FILTER_PROC_VIDEO
     }
 
     try {
-        snapshots.resize(layout->len, sync::Snapshot{.time = -1.0});
+        snapshots.resize(layout->len);
     } catch (const std::bad_alloc&) {
         return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
     } catch (const std::length_error&) {
@@ -149,11 +186,13 @@ std::expected<Stencil, std::error_code> Instance::Update(const FILTER_PROC_VIDEO
 
     const auto idx = static_cast<size_t>(std::clamp<int64_t>(frame, 0, static_cast<int64_t>(layout->len) - 1));
 
+    auto& snapshot = snapshots[idx];
+
     if (!ctx->scene->is_reference_frame()) {
-        const auto snapshot = sync::Capture(ctx);
+        const auto captured = sync::Sampler::Capture(ctx);
 
         if (is_same_frame) {
-            if (snapshots[idx] != snapshot) {
+            if (snapshot != captured) {
                 blur::aviutl::logger::Warn(L"frame data mismatch; cached frames may be outdated");
             }
         } else if (last.has_value() && frame >= 1 && frame != last->frame + 1) {
@@ -165,29 +204,27 @@ std::expected<Stencil, std::error_code> Instance::Update(const FILTER_PROC_VIDEO
             }
         }
 
-        snapshots[idx] = snapshot;
+        snapshot = captured;
         last = Identity{
             .frame = frame,
             .id = ctx->object->id,
         };
 
         if (idx >= 1uz && idx <= kSnapshotCount) {
-            Persist((layout->idx * kSnapshotCount) + (idx - 1uz), snapshots[idx], ctx);
+            Persist((layout->idx * kSnapshotCount) + (idx - 1uz), snapshot, ctx);
         }
     }
 
-    const size_t curr = std::min(idx, 2uz);
-    const size_t st = idx - curr;
+    if (!snapshot.IsAvailable()) {
+        return std::unexpected(make_error_code(Error::kSnapshotUnavailable));
+    }
 
-    return Stencil{
-        .frames = std::span<const sync::Snapshot>{snapshots}.subspan(st, std::min(3uz, snapshots.size() - st)),
-        .curr = curr,
-    };
+    return frame::Stencil{snapshots, idx};
 }
 
 size_t Instance::EstimateMemory(const size_t idx) const noexcept {
-    return sizeof(Instance) + (states_.size() * sizeof(State)) +
-           (states_[idx].snapshots.size() * sizeof(sync::Snapshot));
+    return sizeof(Instance) + (collection_.size() * sizeof(Collection::State)) +
+           (collection_.state(idx).snapshots.size() * sizeof(frame::Snapshot));
 }
 
 std::expected<Instance::Layout, std::error_code> Instance::Validate(const FILTER_PROC_VIDEO* const ctx) noexcept {
@@ -212,63 +249,68 @@ std::expected<Instance::Layout, std::error_code> Instance::Validate(const FILTER
     };
 }
 
-std::error_code Instance::Init(const Layout& layout, const FILTER_PROC_VIDEO* const ctx) noexcept {
-    std::error_code ec{};
+std::error_code Instance::Collection::Init(const Layout& layout) noexcept try {
+    states_ = std::vector<State>(layout.count);
+    len_ = layout.len;
+    return {};
+} catch (const std::bad_alloc&) {
+    return std::make_error_code(std::errc::not_enough_memory);
+} catch (const std::length_error&) {
+    return std::make_error_code(std::errc::value_too_large);
+} catch (...) {
+    return make_error_code(error::generic::Error::kUnexpectedException);
+}
 
-    if (states_.empty()) {
+std::error_code Instance::Init(const Layout& layout, const FILTER_PROC_VIDEO* const ctx) noexcept {
+    std::error_code ec;
+
+    if (collection_.len() == 0uz) {
         ec = Restore(layout);
         if (ec == std::error_code{}) {
             return {};
         }
 
-        if (ec == make_error_code(storage::Error::kRevisionMismatch) ||
-            ec == make_error_code(storage::Error::kCountMismatch)) {
+        if (ec == make_error_code(Error::kLengthMismatch) || ec == make_error_code(storage::Error::kRevisionMismatch) ||
+            ec == make_error_code(storage::Error::kSizeMismatch)) {
             blur::aviutl::logger::Debug(ec);
         } else if (ec == make_error_code(storage::Error::kInvalidData) ||
                    ec == make_error_code(storage::Error::kReadFailed)) {
             blur::aviutl::logger::Warn(ec);
-        } else if (ec != make_error_code(storage::Error::kNoData) &&
-                   ec != make_error_code(storage::Error::kRevisionUnavailable)) {
+        } else if (ec == make_error_code(storage::Error::kRevisionUnavailable)) {
+            blur::aviutl::logger::Error(ec);
+            return collection_.Init(layout);
+        } else if (ec != make_error_code(storage::Error::kNoData)) {
             return ec;
         }
-    } else {
-        try {
-            blur::aviutl::logger::Debug(
-                std::format(L"object count {} -> {}; resetting cache", states_.size(), layout.count));
-        } catch (...) {
-            blur::aviutl::logger::Debug(L"object count changed; resetting cache");
-        }
     }
 
-    try {
-        states_.assign(layout.count, State{});
-    } catch (const std::bad_alloc&) {
-        return std::make_error_code(std::errc::not_enough_memory);
-    } catch (const std::length_error&) {
-        return std::make_error_code(std::errc::value_too_large);
-    } catch (...) {
-        return make_error_code(error::generic::Error::kUnexpectedException);
+    ec = collection_.Init(layout);
+    if (ec != std::error_code{}) {
+        return ec;
     }
 
-    if (ec == make_error_code(storage::Error::kRevisionUnavailable)) {
-        blur::aviutl::logger::Error(ec);
-    } else if (const auto error = Rebuild(storage_, states_.size(), ctx); error != std::error_code{}) {
-        blur::aviutl::logger::Warn(error);
+    ec = Rebuild(storage_, collection_.size(), collection_.len(), ctx);
+    if (ec != std::error_code{}) {
+        blur::aviutl::logger::Warn(ec);
     }
 
     return {};
 }
 
-void Instance::Persist(const size_t idx, const sync::Snapshot& snapshot, const FILTER_PROC_VIDEO* const ctx) noexcept {
-    const auto encode = [&snapshot](storage::Writer& dst) noexcept { return TransferSnapshot(dst, snapshot); };
+void Instance::Persist(const size_t idx, const frame::Snapshot& snapshot, const FILTER_PROC_VIDEO* const ctx) noexcept {
+    const size_t offset = kHeaderBytes + (idx * kSnapshotBytes);
+    const auto encode = [&snapshot](storage::Writer& dst) noexcept {
+        return TransferSnapshot(dst, snapshot) ? std::error_code{} : make_error_code(storage::Error::kWriteFailed);
+    };
 
-    auto ec = storage_.Write<kSnapshotBytes>(idx, ctx, encode);
+    auto ec = storage_.Write<kSnapshotBytes>(offset, ctx, encode);
+
     if (ec == make_error_code(storage::Error::kInvalidBuffer)) {
         blur::aviutl::logger::Warn(ec);
 
-        ec = Rebuild(storage_, states_.size(), ctx);
+        ec = Rebuild(storage_, collection_.size(), collection_.len(), ctx);
         if (ec == std::error_code{}) {
-            ec = storage_.Write<kSnapshotBytes>(idx, ctx, encode);
+            ec = storage_.Write<kSnapshotBytes>(offset, ctx, encode);
         }
     }
 
@@ -278,37 +320,54 @@ void Instance::Persist(const size_t idx, const sync::Snapshot& snapshot, const F
 }
 
 std::error_code Instance::Restore(const Layout& layout) noexcept {
-    std::vector<State> restored;
+    Collection restored;
 
-    const size_t len = std::min(layout.len, kSnapshotCount + 1uz);
-    const auto decode = [&restored, len, count = layout.count](storage::Reader& src) {
-        if (restored.empty()) {
-            restored.reserve(count);
+    const auto decode = [&restored, &layout](storage::Reader& src) noexcept -> std::error_code {
+        uint32_t len = 0u;
+        if (!TransferLE(src, len)) {
+            return storage::Error::kReadFailed;
         }
 
-        auto& snapshots = restored.emplace_back().snapshots;
-        snapshots.resize(kSnapshotCount + 1uz, sync::Snapshot{.time = -1.0});
-
-        for (auto& snapshot : std::span{snapshots}.subspan<1uz>()) {
-            if (!TransferSnapshot(src, snapshot)) {
-                return false;
-            }
-
-            if (!(snapshot.time >= 0.0)) {
-                snapshot = sync::Snapshot{.time = -1.0};
-            }
+        if (len != layout.len) {
+            return Error::kLengthMismatch;
         }
 
-        snapshots.resize(len);
+        if (const auto ec = restored.Init(layout); ec != std::error_code{}) {
+            return ec;
+        }
 
-        return true;
+        try {
+            for (size_t idx = 0uz; idx < restored.size(); ++idx) {
+                auto& snapshots = restored.state(idx).snapshots;
+                snapshots.resize(kSnapshotCount + 1uz);
+
+                for (auto& snapshot : std::span{snapshots}.subspan<1uz>()) {
+                    if (!TransferFields(src, snapshot.time_, snapshot.offset_, snapshot.camera_)) {
+                        return storage::Error::kReadFailed;
+                    }
+
+                    if (!snapshot.IsAvailable()) {
+                        snapshot = frame::Snapshot{};
+                    }
+                }
+            }
+
+            return {};
+        } catch (const std::bad_alloc&) {
+            return std::make_error_code(std::errc::not_enough_memory);
+        } catch (const std::length_error&) {
+            return std::make_error_code(std::errc::value_too_large);
+        } catch (...) {
+            return make_error_code(error::generic::Error::kUnexpectedException);
+        }
     };
 
-    if (const auto ec = storage_.Restore<kObjectBytes>(layout.count, decode); ec != std::error_code{}) {
+    const size_t size = kHeaderBytes + (layout.count * kObjectBytes);
+    if (const auto ec = storage_.Restore(size, decode); ec != std::error_code{}) {
         return ec;
     }
 
-    states_ = std::move(restored);
+    collection_ = std::move(restored);
 
     blur::aviutl::logger::Debug(L"restored cache");
 

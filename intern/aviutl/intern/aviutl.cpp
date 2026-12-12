@@ -16,8 +16,9 @@ import blur.string;
 namespace blur::aviutl {
 namespace logger {
 namespace {
+void IgnoreLog([[maybe_unused]] LOG_HANDLE* const handle, [[maybe_unused]] const LPCWSTR msg) noexcept {}
+
 class Logger {
-  private:
     using LogFn = void (*)(LOG_HANDLE*, LPCWSTR);
 
   public:
@@ -86,8 +87,6 @@ class Logger {
     }
 
   private:
-    static void IgnoreLog([[maybe_unused]] LOG_HANDLE* const handle, [[maybe_unused]] const LPCWSTR msg) noexcept {}
-
     static constexpr LOG_HANDLE kDefaultDispatch{
         .log = &IgnoreLog,
         .info = &IgnoreLog,
@@ -131,9 +130,6 @@ void Error(const std::error_code& ec) noexcept { instance.Write(&LOG_HANDLE::err
 namespace context {
 namespace {
 class Context {
-  private:
-    static int GetDefaultState() noexcept { return EDIT_HANDLE::EDIT_STATE_EDIT; }
-
   public:
     constexpr Context() noexcept = default;
 
@@ -158,6 +154,8 @@ class Context {
     }
 
   private:
+    static int GetDefaultState() noexcept { return EDIT_HANDLE::EDIT_STATE_EDIT; }
+
     decltype(EDIT_HANDLE::get_edit_state) get_edit_state_ = &GetDefaultState;
 };
 

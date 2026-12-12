@@ -216,8 +216,7 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
         .depth = ctx->get_image_resource_texture2d(L"resource:depth"),
     };
 
-    if (dst == nullptr || sequence.inputs[0uz] == nullptr || sequence.inputs[1uz] == nullptr ||
-        sequence.depth == nullptr) {
+    if (dst == nullptr || sequence.inputs[0] == nullptr || sequence.inputs[1] == nullptr || sequence.depth == nullptr) {
         aul::logger::Error(L"failed to get 'ID3D11Texture2D' pointers");
         return false;
     }

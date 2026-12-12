@@ -16,6 +16,7 @@ import std;
 
 import blur.math;
 
+import :frame;
 import :sync;
 
 namespace blur::object::sync {
@@ -38,19 +39,19 @@ class ErrorCategory final : public std::error_category {
 
 constinit const ErrorCategory kErrorCategory{};
 
-[[nodiscard]] Camera ComputeCamera(const FILTER_PROC_VIDEO* const ctx) noexcept {
+[[nodiscard]] frame::Camera ComputeCamera(const FILTER_PROC_VIDEO* const ctx) noexcept {
     switch (ctx->get_camera_mode()) {
         case CAMERA_MODE::OFF:
-            return {.view = Camera::View::kNone};
+            return {.view = frame::Camera::View::kNone};
         case CAMERA_MODE::EDIT_VIEW:
-            return {.view = Camera::View::kUser};
+            return {.view = frame::Camera::View::kUser};
         case CAMERA_MODE::ON:
             break;
     }
 
     CAMERA_PARAM param{};
     if (!ctx->get_camera_param(&param, sizeof(param)) || param.distance <= 0.0f) {
-        return {.view = Camera::View::kNone};
+        return {.view = frame::Camera::View::kNone};
     }
 
     const auto normalize = [](Eigen::Vector3f& v) noexcept {
@@ -69,17 +70,17 @@ constinit const ErrorCategory kErrorCategory{};
 
     Eigen::Vector3f forward = Eigen::Vector3f{param.target.x, param.target.y, param.target.z} - pos;
     if (!normalize(forward)) {
-        return {.view = Camera::View::kNone};
+        return {.view = frame::Camera::View::kNone};
     }
 
     const float depth = -forward.dot(pos);
     if (!std::isfinite(depth) || depth <= kEpsilon) {
-        return {.view = Camera::View::kNone};
+        return {.view = frame::Camera::View::kNone};
     }
 
     Eigen::Vector3f right = forward.cross(Eigen::Vector3f{param.up.x, param.up.y, param.up.z});
     if (!normalize(right)) {
-        return {.view = Camera::View::kNone};
+        return {.view = frame::Camera::View::kNone};
     }
 
     const Eigen::Vector3f down = forward.cross(right);
@@ -95,7 +96,7 @@ constinit const ErrorCategory kErrorCategory{};
     const float scale = param.distance / depth;
     proj_origin *= scale;
     if (!std::isfinite(scale) || scale <= 0.0f || !proj_origin.allFinite()) {
-        return {.view = Camera::View::kNone};
+        return {.view = frame::Camera::View::kNone};
     }
 
     return {
@@ -105,29 +106,25 @@ constinit const ErrorCategory kErrorCategory{};
                 .scale = Eigen::Vector2f::Constant(scale),
                 .rot = proj_x_axis.squaredNorm() > (kEpsilon * kEpsilon) ? blur::math::Atan2(proj_x_axis) : tilt,
             },
-        .view = Camera::View::kCamera,
+        .view = frame::Camera::View::kCamera,
     };
 }
 }  // namespace
 
 std::error_code make_error_code(const Error error) noexcept { return {static_cast<int>(error), kErrorCategory}; }
 
-Snapshot Capture(const FILTER_PROC_VIDEO* const ctx) noexcept {
-    const double time = std::clamp(ctx->object->time, 0.0, ctx->object->time_total);
-
-    return {
-        .time = time,
-        .offset =
-            {
-                .pivot = Eigen::Vector2f(ctx->param->cx, ctx->param->cy),
-                .xform =
-                    {
-                        .pos = Eigen::Vector2f(ctx->param->x, ctx->param->y),
-                        .scale = Eigen::Vector2f(ctx->param->sx, ctx->param->sy),
-                        .rot = ctx->param->rz / 360.0f,
-                    },
-            },
-        .camera = ComputeCamera(ctx),
-    };
+frame::Snapshot Sampler::Capture(const FILTER_PROC_VIDEO* const ctx) noexcept {
+    const auto& param = *ctx->param;
+    return frame::Snapshot(std::clamp(ctx->object->time, 0.0, ctx->object->time_total),
+                           {
+                               .pivot = Eigen::Vector2f(param.cx, param.cy),
+                               .xform =
+                                   {
+                                       .pos = Eigen::Vector2f(param.x, param.y),
+                                       .scale = Eigen::Vector2f(param.sx, param.sy),
+                                       .rot = param.rz / 360.0f,
+                                   },
+                           },
+                           ComputeCamera(ctx));
 }
 }  // namespace blur::object::sync

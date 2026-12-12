@@ -11,8 +11,6 @@ module blur.object:storage;
 
 import std;
 
-import blur.error;
-
 import :props;
 
 namespace blur::object::storage {
@@ -23,7 +21,7 @@ template <size_t Bytes>
 concept TransferSize = Bytes > 0uz && Bytes <= kCapacity;
 
 enum class Error : uint8_t {
-    kUnavailable = 1,
+    kUnavailable = 1u,
     kNoData,
     kRevisionUnavailable,
     kRevisionMismatch,
@@ -34,7 +32,7 @@ enum class Error : uint8_t {
     kWriteFailed,
     kClearFailed,
     kCapacityExceeded,
-    kCountMismatch,
+    kSizeMismatch,
 };
 
 [[nodiscard]] std::error_code make_error_code(Error error) noexcept;
@@ -46,18 +44,10 @@ class Cursor;
 using Reader = Cursor<const std::byte>;
 using Writer = Cursor<std::byte>;
 
-template <typename Fn>
-concept Encoder = requires(const Fn& fn, Writer& dst) {
-    { std::invoke(fn, dst) } noexcept -> std::same_as<bool>;
-};
-
-template <typename Fn>
-concept Decoder = requires(const Fn& fn, Reader& src) {
-    { std::invoke(fn, src) } -> std::same_as<bool>;
-};
-
 template <typename Fn, typename C>
-concept Processor = (std::same_as<C, Writer> && Encoder<Fn>) || (std::same_as<C, Reader> && Decoder<Fn>);
+concept Processor = requires(const Fn& fn, C& cursor) {
+    { std::invoke(fn, cursor) } noexcept -> std::same_as<std::error_code>;
+};
 
 template <typename Byte>
     requires std::same_as<std::remove_const_t<Byte>, std::byte>
@@ -65,6 +55,20 @@ class Cursor {
     using Buffer = std::conditional_t<std::is_const_v<Byte>, std::byte, const std::byte>;
 
   public:
+    template <size_t Bytes, Processor<Writer> Fn>
+        requires TransferSize<Bytes> && std::same_as<Byte, std::byte>
+    [[nodiscard]] static std::expected<std::array<std::byte, Bytes>, std::error_code> Encode(
+        const Fn& encode) noexcept {
+        std::array<std::byte, Bytes> buf{};
+
+        Cursor dst{std::span<std::byte>{buf}};
+        if (const auto ec = dst.Process(Bytes, encode); ec != std::error_code{}) {
+            return std::unexpected(ec);
+        }
+
+        return buf;
+    }
+
     Cursor(const Cursor&) noexcept = delete;
     Cursor& operator=(const Cursor&) noexcept = delete;
     Cursor(Cursor&&) noexcept = delete;
@@ -121,6 +125,7 @@ class Cursor {
         const size_t pos = offset % kSlotBytes;
         bytes_ = pos < bytes_.size() ? bytes_.subspan(pos) : std::span<Byte>{};
     }
+
     ~Cursor() noexcept = default;
 
     void Copy(const std::span<Buffer> buf) noexcept {
@@ -156,10 +161,14 @@ class Cursor {
     }
 
     template <Processor<Cursor> Fn>
-    [[nodiscard]] bool Process(const size_t size,
-                               const Fn& fn) noexcept(std::is_nothrow_invocable_v<const Fn&, Cursor&>) {
+    [[nodiscard]] std::error_code Process(const size_t size, const Fn& fn) noexcept {
         remaining_ = size;
-        return std::invoke(fn, *this) && remaining_ == 0uz;
+
+        if (const auto ec = std::invoke(fn, *this); ec != std::error_code{}) {
+            return ec;
+        }
+
+        return remaining_ == 0uz ? std::error_code{} : make_error_code(Error::kInvalidData);
     }
 
     [[nodiscard]] static std::span<Byte> Load(const size_t idx) noexcept {
@@ -178,35 +187,18 @@ class Cursor {
 };
 
 class Store {
-  private:
-    enum class State : uint8_t {
-        kDisabled,
-        kEnabled,
-    };
-
-    [[nodiscard]] static std::expected<size_t, std::error_code> ComputeSize() noexcept;
+  public:
     [[nodiscard]] std::error_code Clear(const FILTER_PROC_VIDEO* ctx) noexcept;
 
-  public:
-    template <size_t Bytes, Encoder Fn>
-        requires TransferSize<Bytes>
-    [[nodiscard]] static std::expected<std::array<std::byte, Bytes>, std::error_code> Encode(
-        const Fn& encode) noexcept {
-        std::array<std::byte, Bytes> buf{};
-        if (Writer dst{std::span<std::byte>{buf}}; !dst.Process(Bytes, encode)) {
-            return std::unexpected(make_error_code(Error::kWriteFailed));
+    template <Processor<Writer> Fn>
+    [[nodiscard]] std::error_code Rebuild(const size_t size, const FILTER_PROC_VIDEO* const ctx,
+                                          const Fn& fill) noexcept {
+        if (size == 0uz) {
+            return Clear(ctx);
         }
 
-        return buf;
-    }
-
-    template <size_t Bytes, Encoder Fn>
-        requires TransferSize<Bytes>
-    [[nodiscard]] std::error_code Rebuild(const FILTER_PROC_VIDEO* const ctx, const Fn& fill,
-                                          const size_t count = 1uz) noexcept {
         state_ = State::kDisabled;
-
-        if (count > kCapacity / Bytes) {
+        if (size > kCapacity) {
             if (const auto ec = Clear(ctx); ec != std::error_code{}) {
                 return ec;
             }
@@ -219,7 +211,9 @@ class Store {
             return make_error_code(Error::kRevisionUnavailable);
         }
 
-        for (size_t remaining = count * Bytes; auto& slot : props::internal::slots) {
+        revision->value = props::internal::Revision::kInvalid;
+
+        for (size_t remaining = size; auto& slot : props::internal::slots) {
             const size_t chunk = std::min(remaining, kSlotBytes);
 
             remaining -= chunk;
@@ -243,61 +237,45 @@ class Store {
         }
 
         Writer dst(0uz);
-        for (size_t i = 0uz; i < count; ++i) {
-            if (!dst.Process(Bytes, fill)) {
-                if (const auto ec = Clear(ctx); ec != std::error_code{}) {
-                    return ec;
-                }
-                return make_error_code(Error::kWriteFailed);
-            }
+        if (const auto ec = dst.Process(size, fill); ec != std::error_code{}) {
+            const auto clear = Clear(ctx);
+            return clear != std::error_code{} ? clear : ec;
         }
 
         *revision = props::internal::Revision{};
-        if (count != 0uz) {
-            state_ = State::kEnabled;
-        }
+        state_ = State::kEnabled;
 
         return {};
     }
 
-    template <size_t Bytes, Encoder Fn>
+    template <size_t Bytes, Processor<Writer> Fn>
         requires TransferSize<Bytes>
-    [[nodiscard]] std::error_code Write(const size_t idx, const FILTER_PROC_VIDEO* const ctx, const Fn& encode,
-                                        const size_t count = 1uz) noexcept {
+    [[nodiscard]] std::error_code Write(const size_t offset, const FILTER_PROC_VIDEO* const ctx,
+                                        const Fn& encode) noexcept {
         if (state_ == State::kDisabled) {
             return make_error_code(Error::kUnavailable);
         }
 
-        if (constexpr size_t capacity = kCapacity / Bytes; idx > capacity || count > capacity - idx) {
+        if (offset > kCapacity - Bytes) {
             return std::make_error_code(std::errc::result_out_of_range);
         }
 
-        if (count == 0uz) {
-            return {};
-        }
-
-        Writer dst(idx * Bytes);
-        if (!dst.CanTransfer(count * Bytes)) {
+        Writer dst(offset);
+        if (!dst.CanTransfer(Bytes)) {
             state_ = State::kDisabled;
             return make_error_code(Error::kInvalidBuffer);
         }
 
-        for (size_t i = 0uz; i < count; ++i) {
-            if (!dst.Process(Bytes, encode)) {
-                if (const auto ec = Clear(ctx); ec != std::error_code{}) {
-                    return ec;
-                }
-
-                return make_error_code(Error::kWriteFailed);
-            }
+        if (const auto ec = dst.Process(Bytes, encode); ec != std::error_code{}) {
+            const auto clear = Clear(ctx);
+            return clear != std::error_code{} ? clear : ec;
         }
 
         return {};
     }
 
-    template <size_t Bytes, Decoder Fn>
-        requires TransferSize<Bytes>
-    [[nodiscard]] std::error_code Restore(const size_t count, const Fn& decode) noexcept try {
+    template <Processor<Reader> Fn>
+    [[nodiscard]] std::error_code Restore(const size_t expected, const Fn& decode) noexcept {
         state_ = State::kDisabled;
 
         {
@@ -315,37 +293,31 @@ class Store {
         if (!size.has_value()) {
             return size.error();
         }
-        if (*size % Bytes != 0uz) {
-            return make_error_code(Error::kInvalidData);
-        }
-
-        const size_t stored_count = *size / Bytes;
-        if (stored_count == 0uz) {
+        if (*size == 0uz) {
             return make_error_code(Error::kNoData);
         }
-        if (stored_count != count) {
-            return make_error_code(Error::kCountMismatch);
+        if (*size != expected) {
+            return make_error_code(Error::kSizeMismatch);
         }
 
         Reader src(0uz);
-        for (size_t i = 0uz; i < count; ++i) {
-            if (!src.Process(Bytes, decode)) {
-                return make_error_code(Error::kReadFailed);
-            }
+        if (const auto ec = src.Process(*size, decode); ec != std::error_code{}) {
+            return ec;
         }
 
         state_ = State::kEnabled;
 
         return {};
-    } catch (const std::bad_alloc&) {
-        return std::make_error_code(std::errc::not_enough_memory);
-    } catch (const std::length_error&) {
-        return std::make_error_code(std::errc::value_too_large);
-    } catch (...) {
-        return make_error_code(error::generic::Error::kUnexpectedException);
     }
 
   private:
+    enum class State : uint8_t {
+        kDisabled = 0u,
+        kEnabled,
+    };
+
+    [[nodiscard]] static std::expected<size_t, std::error_code> ComputeSize() noexcept;
+
     State state_ = State::kDisabled;
 };
 }  // namespace blur::object::storage

@@ -18,27 +18,14 @@ import blur.aviutl;
 import blur.error;
 import blur.string;
 
+import :frame;
+
 namespace blur::object::sync {
 constexpr float kEpsilon = Eigen::NumTraits<float>::dummy_precision();
-constexpr size_t kFixedEmptyCapacity = 5uz;
 
-template <size_t N>
-concept FixedExtent = N > 0uz && N != std::dynamic_extent;
-
-template <typename T>
-concept HybridVectorElement =
-    std::is_object_v<T> && std::same_as<T, std::remove_cv_t<T>> && !std::same_as<T, bool> &&
-    !std::same_as<T, std::in_place_t> && !std::same_as<T, std::nullopt_t> && requires { sizeof(T); } &&
-    std::default_initializable<T> && std::is_move_constructible_v<T>;
-
-template <typename Fn, typename Arg>
-concept FallibleCallback = requires(const Fn& fn, Arg&& arg) {
-    { std::invoke(fn, std::forward<Arg>(arg)) } noexcept -> std::same_as<std::error_code>;
-};
-
-template <typename Fn, typename Arg>
-concept ForEachCallback = requires(const Fn& fn, Arg&& arg) {
-    { std::invoke(fn, std::forward<Arg>(arg)) } -> std::same_as<void>;
+template <typename Fn>
+concept EmptyHandler = requires(const Fn& fn, const EFFECT_HANDLE& fx) {
+    { std::invoke(fn, fx) } noexcept -> std::same_as<std::error_code>;
 };
 
 enum class Error : uint8_t {
@@ -46,43 +33,7 @@ enum class Error : uint8_t {
     kNonFiniteValue,
 };
 
-struct Transform {
-    Eigen::Vector2f pos = Eigen::Vector2f::Zero();
-    Eigen::Vector2f scale = Eigen::Vector2f::Ones();
-    float rot = 0.0f;
-
-    bool operator==(const Transform&) const = default;
-};
-
-struct Offset {
-    Eigen::Vector2f pivot = Eigen::Vector2f::Zero();
-    Transform xform{};
-
-    bool operator==(const Offset&) const = default;
-};
-
-struct Camera {
-    enum class View : uint8_t {
-        kNone = 0u,
-        kCamera = 1u,
-        kUser = 2u,
-    };
-
-    Transform xform{};
-    View view = View::kNone;
-
-    bool operator==(const Camera&) const = default;
-};
-
-struct Snapshot {
-    double time = 0.0;
-    Offset offset{};
-    Camera camera{};
-
-    bool operator==(const Snapshot&) const = default;
-};
-
-struct Scan {
+struct Query {
     struct Layer {
         int target;
         int min;
@@ -93,166 +44,7 @@ struct Scan {
     } time;
 };
 
-template <typename T, size_t FixedCapacity>
-    requires HybridVectorElement<T> && FixedExtent<FixedCapacity>
-class HybridVector {
-  public:
-    enum class Order : uint8_t {
-        kForward = 0u,
-        kReverse = 1u,
-    };
-
-    class Cursor {
-      public:
-        Cursor(const Cursor&) noexcept = delete;
-        Cursor& operator=(const Cursor&) noexcept = delete;
-        Cursor(Cursor&&) noexcept = delete;
-        Cursor& operator=(Cursor&&) noexcept = delete;
-
-        [[nodiscard]] std::expected<std::reference_wrapper<T>, std::error_code> Next() noexcept try {
-            if (pos_ < FixedCapacity) {
-                if (pos_ == owner_.fixed_size_) {
-                    owner_.fixed_[pos_].emplace();
-                    ++owner_.fixed_size_;
-                }
-
-                return std::ref(*owner_.fixed_[pos_++]);
-            }
-
-            auto& vals = owner_.dynamic_;
-            const size_t idx = pos_ - FixedCapacity;
-
-            if (idx < vals.size()) {
-                ++pos_;
-                return std::ref(vals[idx]);
-            }
-
-            if (idx == 0uz) {
-                vals.reserve(limit_ - FixedCapacity);
-            }
-
-            auto& val = vals.emplace_back();
-            ++pos_;
-
-            return std::ref(val);
-        } catch (const std::bad_alloc&) {
-            return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
-        } catch (const std::length_error&) {
-            return std::unexpected(std::make_error_code(std::errc::value_too_large));
-        } catch (...) {
-            return std::unexpected(make_error_code(error::generic::Error::kUnexpectedException));
-        }
-
-      private:
-        friend class HybridVector;
-
-        explicit Cursor(HybridVector& owner, const size_t limit) noexcept : owner_(owner), limit_(limit) {}
-        ~Cursor() noexcept = default;
-
-        HybridVector& owner_;
-        const size_t limit_;
-        size_t pos_ = 0uz;
-    };
-
-    template <typename Fn>
-        requires FallibleCallback<Fn, Cursor&>
-    [[nodiscard]] std::error_code Write(const size_t limit, const Fn& fn) noexcept {
-        Cursor cursor(*this, limit);
-        return std::invoke(fn, cursor);
-    }
-
-    template <Order Ord = Order::kForward, typename Fn>
-        requires ForEachCallback<Fn, const T&> && (Ord == Order::kForward || Ord == Order::kReverse)
-    [[nodiscard]] std::error_code ForEach(const Fn& fn) const noexcept try {
-        if constexpr (Ord == Order::kReverse) {
-            for (const auto& val : dynamic_ | std::views::reverse) {
-                std::invoke(fn, val);
-            }
-
-            for (size_t pos = fixed_size_; pos-- > 0uz;) {
-                std::invoke(fn, *fixed_[pos]);
-            }
-        } else {
-            for (size_t pos = 0uz; pos < fixed_size_; ++pos) {
-                std::invoke(fn, *fixed_[pos]);
-            }
-
-            for (const auto& val : dynamic_) {
-                std::invoke(fn, val);
-            }
-        }
-        return {};
-    } catch (const std::bad_alloc&) {
-        return std::make_error_code(std::errc::not_enough_memory);
-    } catch (const std::length_error&) {
-        return std::make_error_code(std::errc::value_too_large);
-    } catch (...) {
-        return error::generic::Error::kUnexpectedException;
-    }
-
-  private:
-    std::array<std::optional<T>, FixedCapacity> fixed_{};
-    std::vector<T> dynamic_;
-    size_t fixed_size_ = 0uz;
-};
-
-template <size_t N>
-    requires FixedExtent<N>
-class Sample {
-  public:
-    using Series = std::array<Transform, N>;
-    using Empties = HybridVector<Series, kFixedEmptyCapacity>;
-
-    class Key {
-        template <size_t M>
-            requires FixedExtent<M>
-        friend std::expected<Sample<M>, std::error_code> Pull(std::span<const Snapshot, M> snapshots,
-                                                              const FILTER_PROC_VIDEO* ctx, int layer_limit) noexcept;
-
-        Key() noexcept = default;
-    };
-
-    explicit Sample([[maybe_unused]] const Key key) noexcept {}
-
-    [[nodiscard]] const std::array<Eigen::Vector2f, N>& pivot() const noexcept { return pivot_; }
-
-    template <typename Fn>
-        requires ForEachCallback<Fn, const Series&>
-    [[nodiscard]] std::error_code ForEach(const Fn& fn) const noexcept try {
-        if (camera_.has_value()) {
-            std::invoke(fn, *camera_);
-        }
-
-        if (const auto ec = empties_.template ForEach<Empties::Order::kReverse>(fn); ec != std::error_code{}) {
-            return ec;
-        }
-
-        std::invoke(fn, target_);
-
-        return {};
-    } catch (const std::bad_alloc&) {
-        return std::make_error_code(std::errc::not_enough_memory);
-    } catch (const std::length_error&) {
-        return std::make_error_code(std::errc::value_too_large);
-    } catch (...) {
-        return error::generic::Error::kUnexpectedException;
-    }
-
-    [[nodiscard]] std::array<Eigen::Vector2f, N>& pivot([[maybe_unused]] const Key key) noexcept { return pivot_; }
-    [[nodiscard]] std::optional<Series>& camera([[maybe_unused]] const Key key) noexcept { return camera_; }
-    [[nodiscard]] Empties& empties([[maybe_unused]] const Key key) noexcept { return empties_; }
-    [[nodiscard]] Series& target([[maybe_unused]] const Key key) noexcept { return target_; }
-
-  private:
-    std::array<Eigen::Vector2f, N> pivot_{};
-    std::optional<Series> camera_;
-    Empties empties_;
-    Series target_{};
-};
-
 [[nodiscard]] std::error_code make_error_code(Error error) noexcept;
-
-[[nodiscard]] Snapshot Capture(const FILTER_PROC_VIDEO* ctx) noexcept;
 
 template <typename T>
     requires std::same_as<T, float> || std::same_as<T, int>
@@ -276,13 +68,13 @@ template <typename T>
 #endif
 }
 
-template <typename Fn>
-    requires FallibleCallback<Fn, const EFFECT_HANDLE&>
-[[nodiscard]] std::error_code WalkEmpties(const Scan& scan, const FILTER_PROC_VIDEO* const ctx, const Fn& fn) noexcept {
+template <EmptyHandler Fn>
+[[nodiscard]] std::error_code WalkEmpties(const Query& query, const FILTER_PROC_VIDEO* const ctx,
+                                          const Fn& fn) noexcept {
     const auto* const edit = ctx->edit;
-    const auto& [layer_scan, scan_time] = scan;
+    const auto& [layer, time] = query;
 
-    if (auto* const target_obj = ctx->get_image_object(layer_scan.target, scan_time.offset);
+    if (auto* const target_obj = ctx->get_image_object(layer.target, time.offset);
         target_obj == nullptr || !edit->get_object_flag(target_obj, OBJECT_FLAG_TYPE::ENABLE_GROUP)) {
         return {};
     }
@@ -311,15 +103,15 @@ template <typename Fn>
     };
 
     int warp_layer = -1;
-    int child_layer = layer_scan.target - 1;
+    int child_layer = layer.target - 1;
 
-    for (int cursor = layer_scan.target - 1; cursor >= layer_scan.min; --cursor) {
+    for (int cursor = layer.target - 1; cursor >= layer.min; --cursor) {
         if (!edit->get_layer_enable(cursor)) {
             continue;
         }
 
-        auto* const obj = edit->find_object(cursor, scan_time.frame);
-        if (obj == nullptr || edit->get_object_layer_frame(obj).start > scan_time.frame) {
+        auto* const obj = edit->find_object(cursor, time.frame);
+        if (obj == nullptr || edit->get_object_layer_frame(obj).start > time.frame) {
             continue;
         }
 
@@ -367,7 +159,7 @@ template <typename Fn>
                         return range.error();
                     }
 
-                    if (*range >= layer_scan.target - cursor) {
+                    if (*range >= layer.target - cursor) {
                         warp_layer = cursor;
                     }
                 }
@@ -396,106 +188,108 @@ template <typename Fn>
     return {};
 }
 
-template <size_t N>
-    requires FixedExtent<N>
-[[nodiscard]] std::expected<Sample<N>, std::error_code> Pull(const std::span<const Snapshot, N> snapshots,
-                                                             const FILTER_PROC_VIDEO* const ctx,
-                                                             const int layer_limit = 0) noexcept {
-    const int target_layer = ctx->object->layer;
-    const int layer_count = layer_limit == 0 ? target_layer : std::min(layer_limit, target_layer);
+struct Sampler {
+    [[nodiscard]] static frame::Snapshot Capture(const FILTER_PROC_VIDEO* ctx) noexcept;
 
-    const auto pull = [&]<bool CanScan>(const double fps) noexcept -> std::expected<Sample<N>, std::error_code> {
-        const typename Sample<N>::Key key{};
-        std::expected<Sample<N>, std::error_code> result(std::in_place, key);
+    template <size_t N>
+        requires frame::FixedExtent<N>
+    [[nodiscard]] static std::expected<frame::Sample<N>, std::error_code> Pull(
+        const std::span<const frame::Snapshot, N> snapshots, const FILTER_PROC_VIDEO* const ctx,
+        const int layer_limit = 0) noexcept {
+        using Sample = frame::Sample<N>;
+        const int target_layer = ctx->object->layer;
+        const int layer_count = layer_limit == 0 ? target_layer : std::min(layer_limit, target_layer);
 
-        for (size_t idx = 0uz; idx < N; ++idx) {
-            const auto& snapshot = snapshots[idx];
-            const double time_offset = snapshot.time - ctx->object->time;
+        std::expected<Sample, std::error_code> result(std::in_place, typename Sample::Key{});
+        const auto pull = [&]<bool CanWalk>(const double fps) noexcept -> std::error_code {
+            for (size_t idx = 0uz; idx < N; ++idx) {
+                const auto& snapshot = snapshots[idx];
+                const double time_offset = snapshot.time() - ctx->object->time;
 
-            {
-                OBJECT_IMAGE_PARAM base{};
-                if (!ctx->get_output_image_param(nullptr, time_offset, &base, sizeof(base))) {
-                    return std::unexpected(make_error_code(Error::kGetOutputImageParamFailed));
+                {
+                    OBJECT_IMAGE_PARAM base{};
+                    if (!ctx->get_output_image_param(nullptr, time_offset, &base, sizeof(base))) {
+                        return make_error_code(Error::kGetOutputImageParamFailed);
+                    }
+
+                    const auto& offset = snapshot.offset();
+
+                    const Eigen::Vector2f pivot = Eigen::Vector2f(base.cx, base.cy) + offset.pivot;
+                    const Eigen::Vector2f pos = Eigen::Vector2f(base.x, base.y) + offset.xform.pos;
+                    const Eigen::Vector2f scale = Eigen::Vector2f(base.sx, base.sy).cwiseProduct(offset.xform.scale);
+                    if (!pivot.allFinite() || !pos.allFinite() || !scale.allFinite()) {
+                        return make_error_code(Error::kNonFiniteValue);
+                    }
+
+                    if ((scale.array() < 0.0f).any()) {
+                        blur::aviutl::logger::Warn(L"negative scale is unsupported; clamping");
+                    }
+
+                    result->pivot_[idx] = pivot;
+                    result->target_[idx] = {
+                        .pos = -pos,
+                        .scale = scale.cwiseMax(kEpsilon).cwiseInverse(),
+                        .rot = -((base.rz / 360.0f) + offset.xform.rot),
+                    };
                 }
 
-                const auto& offset = snapshot.offset;
+                if (snapshot.camera().view == frame::Camera::View::kCamera) {
+                    const auto& src = snapshot.camera().xform;
+                    if ((src.scale.array() < 0.0f).any()) {
+                        blur::aviutl::logger::Warn(L"negative scale is unsupported; clamping");
+                    }
 
-                const Eigen::Vector2f pivot = Eigen::Vector2f(base.cx, base.cy) + offset.pivot;
-                const Eigen::Vector2f pos = Eigen::Vector2f(base.x, base.y) + offset.xform.pos;
-                const Eigen::Vector2f scale = Eigen::Vector2f(base.sx, base.sy).cwiseProduct(offset.xform.scale);
-                if (!pivot.allFinite() || !pos.allFinite() || !scale.allFinite()) {
-                    return std::unexpected(make_error_code(Error::kNonFiniteValue));
+                    auto& camera = result->camera_;
+                    (camera.has_value() ? *camera : camera.emplace())[idx] = {
+                        .pos = -src.pos,
+                        .scale = src.scale.cwiseMax(kEpsilon).cwiseInverse(),
+                        .rot = -src.rot,
+                    };
                 }
 
-                if ((scale.array() < 0.0f).any()) {
-                    blur::aviutl::logger::Warn(L"negative scale is unsupported; clamping");
-                }
+                if constexpr (CanWalk) {
+                    const auto* const edit = ctx->edit;
+                    const double frame_pos = static_cast<double>(ctx->object->frame_s) + (snapshot.time() * fps);
+                    const Query query{
+                        .layer =
+                            {
+                                .target = target_layer,
+                                .min = target_layer - layer_count,
+                            },
+                        .time =
+                            {
+                                .offset = time_offset,
+                                .frame = NumericCast<int>(frame_pos + 1e-8),
+                            },
+                    };
 
-                result->pivot(key)[idx] = pivot;
-                result->target(key)[idx] = {
-                    .pos = -pos,
-                    .scale = scale.cwiseMax(kEpsilon).cwiseInverse(),
-                    .rot = -((base.rz / 360.0f) + offset.xform.rot),
-                };
-            }
-
-            if (snapshot.camera.view == Camera::View::kCamera) {
-                const auto& src = snapshot.camera.xform;
-                if ((src.scale.array() < 0.0f).any()) {
-                    blur::aviutl::logger::Warn(L"negative scale is unsupported; clamping");
-                }
-
-                auto& camera = result->camera(key);
-                (camera.has_value() ? *camera : camera.emplace())[idx] = {
-                    .pos = -src.pos,
-                    .scale = src.scale.cwiseMax(kEpsilon).cwiseInverse(),
-                    .rot = -src.rot,
-                };
-            }
-
-            if constexpr (CanScan) {
-                const auto* const edit = ctx->edit;
-                const double frame = static_cast<double>(ctx->object->frame_s) + (snapshot.time * fps);
-                const Scan scan{
-                    .layer =
-                        {
-                            .target = target_layer,
-                            .min = target_layer - layer_count,
-                        },
-                    .time =
-                        {
-                            .offset = time_offset,
-                            .frame = NumericCast<int>(frame + 1e-8),
-                        },
-                };
-
-                const auto ec = result->empties(key).Write(
-                    static_cast<size_t>(layer_count),
-                    [&scan, ctx, edit, idx, frame](Sample<N>::Empties::Cursor& cursor) noexcept -> std::error_code {
+                    constexpr size_t hint = 5uz;
+                    const auto write = [&query, ctx, edit, idx,
+                                        frame_pos](Sample::Empties::Cursor& cursor) noexcept -> std::error_code {
                         return WalkEmpties(
-                            scan, ctx,
-                            [&cursor, edit, idx, frame](const EFFECT_HANDLE& empty) noexcept -> std::error_code {
+                            query, ctx,
+                            [&cursor, edit, idx, frame_pos](const EFFECT_HANDLE& empty) noexcept -> std::error_code {
                                 const auto series = cursor.Next();
                                 if (!series.has_value()) {
                                     return series.error();
                                 }
 
-                                Transform& dst = series->get()[idx];
+                                frame::Transform& dst = series->get()[idx];
                                 double v = 0.0;
 
-                                if (edit->get_effect_track_value(empty, L"X", frame, &v)) {
+                                if (edit->get_effect_track_value(empty, L"X", frame_pos, &v)) {
                                     dst.pos.x() = -NumericCast<float>(v);
                                 } else {
                                     blur::aviutl::logger::Warn(L"failed to get 'X' from 'グループ制御'; assuming 0");
                                 }
 
-                                if (edit->get_effect_track_value(empty, L"Y", frame, &v)) {
+                                if (edit->get_effect_track_value(empty, L"Y", frame_pos, &v)) {
                                     dst.pos.y() = -NumericCast<float>(v);
                                 } else {
                                     blur::aviutl::logger::Warn(L"failed to get 'Y' from 'グループ制御'; assuming 0");
                                 }
 
-                                if (edit->get_effect_track_value(empty, L"拡大率", frame, &v)) {
+                                if (edit->get_effect_track_value(empty, L"拡大率", frame_pos, &v)) {
                                     if (v < 0.0) {
                                         blur::aviutl::logger::Warn(L"negative scale is unsupported; clamping");
                                     }
@@ -507,7 +301,7 @@ template <size_t N>
                                         L"failed to get '拡大率' from 'グループ制御'; assuming 100");
                                 }
 
-                                if (edit->get_effect_track_value(empty, L"Z軸回転", frame, &v)) {
+                                if (edit->get_effect_track_value(empty, L"Z軸回転", frame_pos, &v)) {
                                     dst.rot = -NumericCast<float>(v) / 360.0f;
                                 } else {
                                     blur::aviutl::logger::Warn(
@@ -516,23 +310,27 @@ template <size_t N>
 
                                 return {};
                             });
-                    });
+                    };
 
-                if (ec != std::error_code{}) {
-                    return std::unexpected(ec);
+                    if (const auto ec = result->empties_.Write(write, hint); ec != std::error_code{}) {
+                        return ec;
+                    }
                 }
             }
+
+            return {};
+        };
+
+        const auto ec = layer_count > 0
+                            ? pull.template operator()<true>(static_cast<double>(ctx->scene->rate) / ctx->scene->scale)
+                            : pull.template operator()<false>(0.0);
+        if (ec != std::error_code{}) {
+            result = std::unexpected(ec);
         }
 
         return result;
-    };
-
-    if (layer_count > 0) {
-        return pull.template operator()<true>(static_cast<double>(ctx->scene->rate) / ctx->scene->scale);
     }
-
-    return pull.template operator()<false>(0.0);
-}
+};
 }  // namespace blur::object::sync
 
 template <>

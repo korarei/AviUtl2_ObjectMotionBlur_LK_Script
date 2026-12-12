@@ -113,7 +113,7 @@ namespace internal {
 struct Revision {
     static constexpr uint64_t kInvalid = 0u;
 
-    uint64_t value = 2u;
+    uint64_t value = 3u;
 };
 
 FILTER_ITEM_DATA<Revision> revision(L"Internal::Revision");

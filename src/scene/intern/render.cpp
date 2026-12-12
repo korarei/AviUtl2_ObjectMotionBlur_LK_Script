@@ -113,6 +113,13 @@ struct Session {
             Resource pushed{}, pulled{};
         };
 
+        Pyramid() noexcept = default;
+        Pyramid(const Pyramid&) = delete;
+        Pyramid& operator=(const Pyramid&) = delete;
+        Pyramid(Pyramid&&) noexcept = default;
+        Pyramid& operator=(Pyramid&&) noexcept = default;
+        ~Pyramid() noexcept = default;
+
         std::vector<Level> levels;
     };
 
@@ -125,7 +132,7 @@ struct Session {
     std::array<Output, 2uz> outputs{};
     std::array<Output, 2uz> costs{};
     std::array<Resource, 4uz> resources{};
-    Pyramid pyramid{};
+    Pyramid pyramid;
 };
 
 namespace d3d {
@@ -627,10 +634,10 @@ constinit const ErrorCategory kErrorCategory{};
         };
 
         ID3D11ShaderResourceView* const inputs[] = {
-            session.outputs[0uz].srv.Get(),
-            session.outputs[1uz].srv.Get(),
-            session.costs[0uz].srv.Get(),
-            session.costs[1uz].srv.Get(),
+            session.outputs[0].srv.Get(),
+            session.outputs[1].srv.Get(),
+            session.costs[0].srv.Get(),
+            session.costs[1].srv.Get(),
         };
 
         if (const auto ec = UploadConstantBuffer(shader_param); ec != std::error_code{}) {
@@ -640,7 +647,7 @@ constinit const ErrorCategory kErrorCategory{};
         d3d::ctx->PSSetShader(d3d::ps.decode.Get(), nullptr, 0u);
         d3d::ctx->PSSetShaderResources(0u, 4u, inputs);
 
-        d3d::ctx->OMSetRenderTargets(1u, session.resources[0uz].rtv.GetAddressOf(), nullptr);
+        d3d::ctx->OMSetRenderTargets(1u, session.resources[0].rtv.GetAddressOf(), nullptr);
 
         d3d::ctx->RSSetViewports(1u, &session.vp);
 
@@ -660,7 +667,7 @@ constinit const ErrorCategory kErrorCategory{};
             };
 
             ID3D11ShaderResourceView* const inputs[] = {
-                session.resources[0uz].srv.Get(),
+                session.resources[0].srv.Get(),
                 depth,
             };
 
@@ -783,7 +790,7 @@ constinit const ErrorCategory kErrorCategory{};
         d3d::ctx->PSSetShader(d3d::ps.resolve.Get(), nullptr, 0u);
         d3d::ctx->PSSetShaderResources(0u, 3u, inputs);
 
-        d3d::ctx->OMSetRenderTargets(1u, session.resources[1uz].rtv.GetAddressOf(), nullptr);
+        d3d::ctx->OMSetRenderTargets(1u, session.resources[1].rtv.GetAddressOf(), nullptr);
 
         d3d::ctx->RSSetViewports(1u, &session.vp);
 
@@ -805,13 +812,13 @@ constinit const ErrorCategory kErrorCategory{};
         }
 
         ID3D11ShaderResourceView* const inputs[] = {
-            session.resources[1uz].srv.Get(),
+            session.resources[1].srv.Get(),
             depth,
         };
 
         ID3D11UnorderedAccessView* const outputs[] = {
-            session.resources[0uz].uav.Get(),
-            session.resources[2uz].uav.Get(),
+            session.resources[0].uav.Get(),
+            session.resources[2].uav.Get(),
         };
 
         d3d::ctx->CSSetShaderResources(0u, 2u, inputs);
@@ -1030,15 +1037,15 @@ std::error_code Context::Draw(const Sequence& sequence, const Parameter& param) 
             ToABGR8(session->inputs[i].rtv.Get(), view.inputs[i].Get(), session->vp);
         }
 
-        session->ctx->Execute(session->inputs[0uz].buf.get(), session->inputs[1uz].buf.get(),
-                              session->outputs[0uz].buf.get(), nullptr, session->costs[0uz].buf.get(), 0u, nullptr,
-                              nullptr, 0u, nullptr, param.should_use_temporal_hints ? NV_OF_FALSE : NV_OF_TRUE,
-                              session->outputs[1uz].buf.get(), session->costs[1uz].buf.get());
+        session->ctx->Execute(session->inputs[0].buf.get(), session->inputs[1].buf.get(), session->outputs[0].buf.get(),
+                              nullptr, session->costs[0].buf.get(), 0u, nullptr, nullptr, 0u, nullptr,
+                              param.should_use_temporal_hints ? NV_OF_FALSE : NV_OF_TRUE, session->outputs[1].buf.get(),
+                              session->costs[1].buf.get());
 
-        session->ctx->Execute(session->inputs[0uz].buf.get(), session->inputs[1uz].buf.get(),
-                              session->outputs[0uz].buf.get(), nullptr, session->costs[0uz].buf.get(), 0u, nullptr,
-                              nullptr, 0u, nullptr, param.should_use_temporal_hints ? NV_OF_FALSE : NV_OF_TRUE,
-                              session->outputs[1uz].buf.get(), session->costs[1uz].buf.get());
+        session->ctx->Execute(session->inputs[0].buf.get(), session->inputs[1].buf.get(), session->outputs[0].buf.get(),
+                              nullptr, session->costs[0].buf.get(), 0u, nullptr, nullptr, 0u, nullptr,
+                              param.should_use_temporal_hints ? NV_OF_FALSE : NV_OF_TRUE, session->outputs[1].buf.get(),
+                              session->costs[1].buf.get());
     } catch (const NvOFException& exception) {
         d3d::sessions.erase(id);
         return ToErrorCode(exception.getErrorCode());
@@ -1070,7 +1077,7 @@ std::error_code Context::Draw(const Sequence& sequence, const Parameter& param) 
     }
 
     if (param.view_mode == 1) {
-        return Debug(rtv.Get(), session->resources[0uz].srv.Get(), param.scale, session->vp);
+        return Debug(rtv.Get(), session->resources[0].srv.Get(), param.scale, session->vp);
     }
 
     const auto pos = Propagate(*session, view.depth.Get(), param);
@@ -1087,7 +1094,7 @@ std::error_code Context::Draw(const Sequence& sequence, const Parameter& param) 
     }
 
     const std::array<ID3D11ShaderResourceView*, 3uz> inputs = {
-        view.inputs[0uz].Get(),
+        view.inputs[0].Get(),
         session->resources[*pos].srv.Get(),
         session->resources[*pos + 2uz].srv.Get(),
     };

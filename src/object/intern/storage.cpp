@@ -44,8 +44,8 @@ class ErrorCategory final : public std::error_category {
                 return "failed to clear data";
             case Error::kCapacityExceeded:
                 return "storage capacity exceeded";
-            case Error::kCountMismatch:
-                return "stored item count mismatch";
+            case Error::kSizeMismatch:
+                return "stored byte size mismatch";
         }
 
         return "unknown error";

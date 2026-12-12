@@ -1,157 +1,180 @@
 module;
 
-#include <cstddef>  // IWYU pragma: keep
-
 #include <Eigen/Geometry>
 
 module blur.object:motion;
 
-import std;
+import std.compat;
 
-import :renderer;
+import blur.math;
+
+import :frame;
 
 namespace blur::object::motion {
+using Float2x3 = std::array<std::array<float, 3uz>, 2uz>;
 constexpr float kEpsilon = Eigen::NumTraits<float>::dummy_precision();
 
-struct Transform {
-    Eigen::Vector2f position = Eigen::Vector2f::Zero();
-    Eigen::Vector2f scale = Eigen::Vector2f::Ones();
-    float rotation = 0.0f;
-};
-
-template <size_t N>
-concept FixedExtent = N > 0uz && N != std::dynamic_extent;
-
-template <size_t N, typename T = Transform>
-    requires FixedExtent<N>
-class Table {
-  public:
-    explicit Table() = default;
-    explicit Table(const size_t size) : data_(size * N) {}
-
-    void Reserve(const size_t size) { data_.reserve(size * N); }
-
-    void Push(const std::span<const T, N> data) { data_.append_range(data); }
-
-    [[nodiscard]] size_t size() const noexcept { return data_.size() / N; }
-
-    [[nodiscard]] std::span<T, N> operator[](const size_t row) noexcept { return std::span<T, N>(&data_[row * N], N); }
-
-    [[nodiscard]] std::span<const T, N> operator[](const size_t row) const noexcept {
-        return std::span<const T, N>(&data_[row * N], N);
-    }
-
-    [[nodiscard]] T& operator[](const size_t row, const size_t col) noexcept { return data_[col + (row * N)]; }
-
-    [[nodiscard]] const T& operator[](const size_t row, const size_t col) const noexcept {
-        return data_[col + (row * N)];
-    }
-
-  private:
-    std::vector<T> data_;
-};
+template <typename T>
+concept CoefficientVector =
+    std::same_as<T, Eigen::Matrix<float, 1, 1>> || std::same_as<T, Eigen::Vector2f> || std::same_as<T, Eigen::Vector4f>;
 
 template <typename T>
-struct Segment {
-    T origin{};
-    T extent{};
+concept Coefficient = std::same_as<T, float> || CoefficientVector<T>;
+
+template <Coefficient T>
+struct Quadratic {
+    T c0;
+    T c1;
+    T c2;
+
+    [[nodiscard]] T Delta(const float t) const noexcept { return (c1 + (c2 * t)) * t; }
+    [[nodiscard]] T Evaluate(const float t) const noexcept { return c0 + Delta(t); }
 };
 
-template <size_t N>
-struct Trace {
-    std::array<Eigen::Vector2f, N> pivots{};
-    Table<N, Transform> transforms{};
+struct Settings {
+    Eigen::Vector2f dims;
+    float smoothness;
+    float angle;
+    float phase;
 };
 
-struct Object {
-    struct Rig {
-        struct Link {
-            Segment<Eigen::Vector2f> position;
-            Segment<Eigen::Vector2f> compensation;
-            Segment<float> rotation;
-        };
+struct Sweep {
+    Eigen::AlignedBox2f bounds;
+    float max_path_length = 0.0f;
+};
 
-        Segment<Eigen::Vector2f> pivot;
-        std::vector<Link> links;
+struct Chain {
+    struct Link {
+        Quadratic<Eigen::Vector4f> pos_scale;
+        Quadratic<float> rot{};
     };
 
-    Eigen::Affine2f transform = Eigen::Affine2f::Identity();
-    Eigen::Vector2f dimensions = Eigen::Vector2f::Zero();
-    Rig rig{};
+    Chain() noexcept = default;
+    Chain(const Chain&) = delete;
+    Chain& operator=(const Chain&) = delete;
+    Chain(Chain&&) noexcept = default;
+    Chain& operator=(Chain&&) noexcept = default;
+    ~Chain() noexcept = default;
+
+    void Collapse() noexcept;
+
+    Eigen::AffineCompact2f base = Eigen::AffineCompact2f::Identity();
+    Quadratic<Eigen::Vector2f> offset;
+    std::vector<Link> links;
 };
 
-struct Metrics {
-    Eigen::AlignedBox2f box;
-    float length = 0.0f;
+struct Trajectory {
+    Eigen::AffineCompact2f pose = Eigen::AffineCompact2f::Identity();
+    Eigen::Vector2f dims;
+    Chain chain;
+    float st = 0.0f;
+    float duration = 0.0f;
 };
 
-[[nodiscard]] inline Eigen::Vector2f Lerp(const Eigen::Vector2f& a, const Eigen::Vector2f& b, const float t) {
-    return a + (b - a) * t;
+void AppendTransform(Eigen::AffineCompact2f& xform, const Eigen::Vector2f& pos, const Eigen::Vector2f& scale,
+                     const float rot) noexcept {
+    xform.translate(-pos);
+    xform.linear() *= blur::math::SinCos(-rot).ToMatrix() * scale.cwiseInverse().asDiagonal();
 }
 
-template <typename C>
-constexpr size_t kExtrapolationCount = [] {
-    if constexpr (requires { std::integral_constant<size_t, C::extent>{}; }) {
-        return C::extent;
-    } else if constexpr (requires { typename std::tuple_size<C>::type; }) {
-        return std::tuple_size_v<C>;
+template <size_t Curr, size_t N>
+concept ValidStencil = N >= 1uz && N <= 3uz && Curr < N;
+
+template <typename Fn, typename T>
+concept Projection = requires(const Fn& fn, const T& val) {
+    { fn(val) } noexcept;
+    requires CoefficientVector<std::remove_cvref_t<decltype(fn(val))>>;
+};
+
+template <CoefficientVector T>
+[[nodiscard]] T ClampDelta(const T& delta, const T& limit) noexcept {
+    return delta.cwiseMax(limit.cwiseMin(0.0f)).cwiseMin(limit.cwiseMax(0.0f));
+}
+
+template <size_t Curr, typename Value, size_t N, Projection<Value> Fn>
+    requires ValidStencil<Curr, N>
+[[nodiscard]] auto Interpolate(const std::array<Value, N>& series, const Fn& get, const float bias) noexcept {
+    using T = std::remove_cvref_t<decltype(get(series[Curr]))>;
+    const T curr = get(series[Curr]);
+    if constexpr (N == 1uz) {
+        return Quadratic<T>{curr, T::Zero(), T::Zero()};
+    } else if constexpr (N == 2uz) {
+        return Quadratic<T>{curr, get(series[0]) - get(series[1]), T::Zero()};
     } else {
-        return 0uz;
-    }
-}();
-
-template <typename C>
-    requires FixedExtent<kExtrapolationCount<C>> && (kExtrapolationCount<C> >= 2uz) &&
-             requires(const C& vals) { vals[0uz]; }
-[[nodiscard]] auto ExtrapolateBack(const C& vals) {
-    constexpr size_t n = kExtrapolationCount<C>;
-    using T = std::decay_t<decltype(vals[0])>;
-
-    return [&]<size_t... Is>(std::index_sequence<Is...>) -> T {
-        constexpr auto weights = [] {
-            std::array<float, n> w{1.0f};
-            float c = -static_cast<float>(n - 1uz);
-            for (size_t i = 1uz; i < n; ++i) {
-                w[0] += 1.0f / static_cast<float>(i);
-                w[i] = c / static_cast<float>(i);
-                c = -c * static_cast<float>(n - 1uz - i) / static_cast<float>(i + 1uz);
-            }
-            return w;
-        }();
-
-        const auto clamp = [](const auto& v, const auto& lim) {
-            if constexpr (requires { v.cwiseMax(lim); }) {
-                return v.cwiseMax(lim.cwiseMin(0.0f)).cwiseMin(lim.cwiseMax(0.0f));
-            } else {
-                return std::clamp(v, std::min(lim, 0.0f), std::max(lim, 0.0f));
-            }
+        T prev = get(series[1]) - get(series[0]);
+        T delta = get(series[2]) - get(series[1]);
+        const auto predict = [](const T& a, const T& b) noexcept -> T {
+            return ClampDelta<T>(a + ((a - b) * 0.5f), a * 3.0f);
         };
-
-        if constexpr (std::is_same_v<T, Transform>) {
-            return Transform{
-                .position = vals[0].position - clamp(vals[0].position - ((vals[Is].position * weights[Is]) + ...),
-                                                     3.0f * (vals[1].position - vals[0].position)),
-                .scale = (vals[0].scale.array().log().matrix() -
-                          clamp(vals[0].scale.array().log().matrix() -
-                                    (((vals[Is].scale.array().log() * weights[Is]) + ...)).matrix(),
-                                3.0f * (vals[1].scale.array().log().matrix() - vals[0].scale.array().log().matrix())))
-                             .array()
-                             .exp()
-                             .matrix()
-                             .cwiseMax(kEpsilon),
-                .rotation = vals[0].rotation - clamp(vals[0].rotation - ((vals[Is].rotation * weights[Is]) + ...),
-                                                     3.0f * (vals[1].rotation - vals[0].rotation)),
-            };
-        } else {
-            return T(vals[0] - clamp(vals[0] - ((vals[Is] * weights[Is]) + ...), 3.0f * (vals[1] - vals[0])));
+        if constexpr (Curr == 0uz) {
+            delta = predict(prev, delta);
+            prev = predict(delta, prev);
+        } else if constexpr (Curr == 1uz) {
+            const T predicted = predict(prev, delta);
+            delta = prev;
+            prev = predicted;
         }
-    }(std::make_index_sequence<n>{});
+
+        const T acceleration = delta - prev;
+        const float jump = acceleration.cwiseAbs().sum() / (prev.cwiseAbs().sum() + delta.cwiseAbs().sum() + 1e-6f);
+        const float weight = std::clamp(bias - (jump * 4.0f), 0.0f, 1.0f);
+        const T quad = ClampDelta<T>(acceleration * 0.5f, delta) * weight;
+
+        return Quadratic<T>{curr, -delta - quad, quad};
+    }
 }
 
-[[nodiscard]] Object BuildObject(const Trace<2uz>& trace, const Eigen::Vector2f& dimensions, float angle,
-                                 float phase_deg);
+template <size_t Curr, size_t N>
+    requires ValidStencil<Curr, N>
+[[nodiscard]] std::expected<Trajectory, std::error_code> BuildTrajectory(const frame::Sample<N>& sample,
+                                                                         const Settings& settings) noexcept {
+    const float smoothness = settings.smoothness;
+    const float bias = smoothness <= 0.0f ? 0.0f : smoothness >= 1.0f ? 5.0f : (smoothness * 4.0f) + 0.5f;
 
-[[nodiscard]] Metrics ComputeMetrics(const Object& object, int samples);
+    Trajectory trajectory;
+    trajectory.dims = settings.dims;
+    trajectory.st = settings.phase / 360.0f;
+    trajectory.duration = settings.angle / 360.0f;
+    auto& chain = trajectory.chain;
+    try {
+        chain.links.resize(sample.size());
+    } catch (const std::bad_alloc&) {
+        return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
+    } catch (const std::length_error&) {
+        return std::unexpected(std::make_error_code(std::errc::value_too_large));
+    }
 
-void BakeTrajectory(const Object& object, int samples, std::vector<renderer::Float2x3>& trajectory);
+    chain.offset = Interpolate<Curr>(sample.pivot(), std::identity{}, bias);
+    chain.offset.c0 += trajectory.dims * 0.5f;
+
+    float change = 0.0f;
+    using Sample = frame::Sample<N>;
+    size_t idx = 0uz;
+    const auto fill = [&](const Sample::Series& series) noexcept {
+        const auto pos = Interpolate<Curr>(series, [](const frame::Transform& x) noexcept { return x.pos; }, bias);
+        const auto scale = Interpolate<Curr>(series, [](const frame::Transform& x) noexcept { return x.scale; }, bias);
+        const auto rot = Interpolate<Curr>(
+            series, [](const frame::Transform& x) noexcept { return Eigen::Matrix<float, 1, 1>{x.rot}; }, bias);
+
+        auto& link = chain.links[idx++];
+        link.pos_scale.c0 << pos.c0, scale.c0;
+        link.pos_scale.c1 << pos.c1, scale.c1;
+        link.pos_scale.c2 << pos.c2, scale.c2;
+        link.rot = {rot.c0[0], rot.c1[0], rot.c2[0]};
+
+        AppendTransform(trajectory.pose, pos.c0, scale.c0, link.rot.c0);
+        change += scale.c1.cwiseAbs().sum() + scale.c2.cwiseAbs().sum() + std::abs(rot.c1[0]) + std::abs(rot.c2[0]);
+    };
+    sample.template ForEach<frame::Order::kReverse>(fill);
+
+    trajectory.pose.translate(-chain.offset.c0);
+    if (change == 0.0f) {
+        chain.Collapse();
+    }
+    return trajectory;
+}
+
+[[nodiscard]] Sweep MeasureSweep(const Trajectory& trajectory, int samples);
+
+void SampleTransforms(const Trajectory& trajectory, std::span<Float2x3> output);
 }  // namespace blur::object::motion

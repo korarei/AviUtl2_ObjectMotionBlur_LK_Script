@@ -1,195 +1,164 @@
 module;
 
-#include <cstddef>  // IWYU pragma: keep
-
 #include <Eigen/Geometry>
 
 module blur.object;
 
-import std;
+import std.compat;
 
 import blur.math;
 
 import :motion;
-import :renderer;
 
 namespace blur::object::motion {
 namespace {
-[[nodiscard]] std::vector<Segment<blur::math::So2>> BuildRotations(const Object& object, const float step) {
-    const auto& rig = object.rig;
-
-    std::vector<Segment<blur::math::So2>> rotations(rig.links.size());
-
-    for (size_t i = 0uz; i < rig.links.size(); ++i) {
-        const auto& rotation = rig.links[i].rotation;
-
-        const float extent = rotation.extent * step;
-        rotations[i] = {
-            .origin = blur::math::SinCos(rotation.origin + (extent * 0.5f)),
-            .extent = blur::math::SinCos(extent),
-        };
-    }
-
-    return rotations;
-}
-}  // namespace
-
-Object BuildObject(const Trace<2uz>& trace, const Eigen::Vector2f& dimensions, const float angle,
-                   const float phase_deg) {
-    const float amount = std::max(angle / 360.0f, 0.0f);
-    const float phase = phase_deg / angle;
-
-    Object object;
-    object.dimensions = dimensions;
-
-    const Eigen::Vector2f center = object.dimensions * 0.5f;
-    const Eigen::Vector2f pivot_st = trace.pivots[1] + center;
-    Eigen::Vector2f pivot_ed = trace.pivots[0] + center;
-
-    const size_t depth = trace.transforms.size();
-    auto& rig = object.rig;
-    rig.links.resize(depth);
-
-    pivot_ed = Lerp(pivot_st, pivot_ed, amount);
-    rig.pivot = {
-        .origin = pivot_st + (pivot_ed - pivot_st) * phase,
-        .extent = pivot_ed - pivot_st,
-    };
-
-    for (size_t i = 0uz; i < depth; ++i) {
-        const auto& st = trace.transforms[i, 1];
-        auto ed = trace.transforms[i, 0];
-
-        Eigen::Affine2f local = Eigen::Affine2f::Identity();
-        local.translation() = st.position;
-        local.linear() = blur::math::SinCos(st.rotation).ToMatrix() * st.scale.asDiagonal();
-        object.transform = object.transform * local;
-
-        const Eigen::Vector2f cmp_st = st.scale.cwiseInverse();
-        const Eigen::Vector2f cmp_ed = Lerp(cmp_st, ed.scale.cwiseInverse(), amount);
-        const Eigen::Vector2f cmp_shift = (cmp_ed - cmp_st) * phase;
-        const Eigen::Vector2f cmp_origin = (cmp_st + cmp_shift).cwiseMax(kEpsilon);
-
-        ed.position = Lerp(st.position, ed.position, amount);
-        ed.rotation = std::lerp(st.rotation, ed.rotation, amount);
-
-        rig.links[i] = {
-            .position =
-                {
-                    .origin = st.position + (ed.position - st.position) * phase,
-                    .extent = ed.position - st.position,
-                },
-            .compensation =
-                {
-                    .origin = cmp_origin,
-                    .extent = (cmp_ed + cmp_shift).cwiseMax(kEpsilon) - cmp_origin,
-                },
-            .rotation =
-                {
-                    .origin = st.rotation + ((ed.rotation - st.rotation) * phase),
-                    .extent = ed.rotation - st.rotation,
-                },
-        };
-    }
-
-    object.transform = object.transform * Eigen::Translation2f(-pivot_st);
-
-    return object;
+[[nodiscard]] Eigen::Vector4f Evaluate(const Chain::Link& link, const float t) {
+    auto vals = link.pos_scale.Evaluate(t);
+    vals.tail<2>() = vals.tail<2>().cwiseMax(link.pos_scale.c0.tail<2>().cwiseMin(kEpsilon));
+    return vals;
 }
 
-Metrics ComputeMetrics(const Object& object, const int samples) {
-    const auto& rig = object.rig;
+[[nodiscard]] Eigen::Matrix2f SamplingLinear(const Eigen::Vector4f& vals, const float rot) {
+    return vals.tail<2>().asDiagonal() * blur::math::SinCos(rot).ToMatrix();
+}
 
-    const float step = 1.0f / static_cast<float>(samples);
-    const auto base_to_world = object.transform.inverse();
-    auto rotations = BuildRotations(object, step);
+[[nodiscard]] Eigen::AffineCompact2f SamplingTransform(const Eigen::Vector4f& vals, const float rot) {
+    Eigen::AffineCompact2f node;
+    node.linear() = SamplingLinear(vals, rot);
+    node.translation() = node.linear() * vals.head<2>();
+    return node;
+}
 
-    const std::array<Eigen::Vector2f, 4uz> corners = {
-        {
-            Eigen::Vector2f::Zero(),
-            {object.dimensions.x(), 0.0f},
-            {0.0f, object.dimensions.y()},
-            object.dimensions,
-        },
-    };
-
-    Eigen::AlignedBox2f box(Eigen::Vector2f::Zero(), object.dimensions);
-    std::array<Eigen::Vector2f, 4uz> prev{};
-    std::array<float, 4uz> paths{};
-    float len = 0.0f;
-
-    for (int i = 0; i <= samples; ++i) {
-        const auto t = step * static_cast<float>(i);
-
-        Eigen::Affine2f smp_to_base = base_to_world;
-
-        for (size_t j = 0uz; j < rig.links.size(); ++j) {
-            const auto& link = rig.links[j];
-            auto& rot = rotations[j];
-
-            const Eigen::Vector2f pos = link.position.origin + link.position.extent * t;
-            const Eigen::Vector2f scale = (link.compensation.origin + link.compensation.extent * t).cwiseInverse();
-
-            smp_to_base.translation() += smp_to_base.linear() * pos;
-            smp_to_base.linear() *= rot.origin.ToMatrix() * scale.asDiagonal();
-
-            rot.origin = rot.origin * rot.extent;
-        }
-
-        const Eigen::Vector2f pivot = rig.pivot.origin + rig.pivot.extent * t;
-
-        const Eigen::Vector2f origin = smp_to_base * -pivot;
-        const auto linear = smp_to_base.linear();
-
-        std::array<Eigen::Vector2f, 4uz> curr{};
-        for (size_t j = 0uz; j < corners.size(); ++j) {
-            curr[j] = origin + linear * corners[j];
-            box.extend(curr[j]);
-
-            if (i > 0) {
-                paths[j] += (curr[j] - prev[j]).norm();
-                len = std::max(len, paths[j]);
-            }
-        }
-
+Sweep MeasureTranslation(const Quadratic<Eigen::Vector2f>& offset, const Eigen::Vector2f& dims, const float st,
+                         const float duration, const int samples) {
+    const int count = offset.c2.isZero(0.0f) ? 1 : samples;
+    const float step = duration / static_cast<float>(count);
+    auto prev = offset.Delta(st);
+    Eigen::AlignedBox2f offsets(-prev, -prev);
+    float length = 0.0f;
+    for (int i = 1; i <= count; ++i) {
+        const auto curr = offset.Delta(st + (step * static_cast<float>(i)));
+        offsets.extend(-curr);
+        length += (curr - prev).norm();
         prev = curr;
     }
 
+    Eigen::AlignedBox2f box(Eigen::Vector2f::Zero(), dims);
+    box.extend(offsets.min());
+    box.extend(dims + offsets.max());
+    return {.bounds = box, .max_path_length = std::isfinite(length) ? length : std::numeric_limits<float>::max()};
+}
+
+void SampleTranslation(const Chain& chain, const float st, const float step, const std::span<Float2x3> output) {
+    const auto linear = chain.base.linear();
+    const auto origin = chain.base.translation();
+    for (size_t i = 0uz; i < output.size(); ++i) {
+        const Eigen::Vector2f pos = origin + chain.offset.Delta(st + (static_cast<float>(i) * step));
+        output[i] = {
+            {
+                {linear(0, 0), linear(0, 1), pos.x()},
+                {linear(1, 0), linear(1, 1), pos.y()},
+            },
+        };
+    }
+}
+
+}  // namespace
+
+void Chain::Collapse() noexcept {
+    if (links.empty()) {
+        return;
+    }
+
+    const auto& first = links.front();
+    base = SamplingTransform(first.pos_scale.c0, first.rot.c0);
+    Eigen::Vector2f c1 = base.linear() * first.pos_scale.c1.head<2>();
+    Eigen::Vector2f c2 = base.linear() * first.pos_scale.c2.head<2>();
+    for (const auto& link : std::span{links}.subspan<1uz>()) {
+        const auto& vals = link.pos_scale;
+        const auto linear = SamplingLinear(vals.c0, link.rot.c0);
+        base.pretranslate(vals.c0.head<2>());
+        base = linear * base;
+        c1 = linear * (c1 + vals.c1.head<2>());
+        c2 = linear * (c2 + vals.c2.head<2>());
+    }
+    base.pretranslate(offset.c0);
+    offset.c1 += c1;
+    offset.c2 += c2;
+    links.clear();
+}
+
+Sweep MeasureSweep(const Trajectory& trajectory, const int samples) {
+    const auto& chain = trajectory.chain;
+    if (chain.links.empty()) {
+        return MeasureTranslation(chain.offset, trajectory.dims, trajectory.st, trajectory.duration, samples);
+    }
+
+    Eigen::AlignedBox2f box(Eigen::Vector2f::Zero(), trajectory.dims);
+    const float step = trajectory.duration / static_cast<float>(samples);
+    const auto base = trajectory.pose.inverse();
+    const auto corners = [&](const float t) {
+        auto node = base;
+        for (const auto& link : chain.links) {
+            const auto vals = Evaluate(link, t);
+            AppendTransform(node, vals.head<2>(), vals.tail<2>(), link.rot.Evaluate(t));
+        }
+        node.translate(-chain.offset.Evaluate(t));
+
+        const Eigen::Vector2f x = node.linear().col(0) * trajectory.dims.x();
+        const Eigen::Vector2f y = node.linear().col(1) * trajectory.dims.y();
+        const Eigen::Vector2f origin = node.translation();
+        return std::array<Eigen::Vector2f, 4uz>{origin, origin + x, origin + y, origin + x + y};
+    };
+
+    auto prev = corners(trajectory.st);
+    for (const auto& point : prev) {
+        box.extend(point);
+    }
+
+    std::array<float, 4uz> lengths{};
+    for (int i = 1; i <= samples; ++i) {
+        const auto curr = corners(trajectory.st + (step * static_cast<float>(i)));
+        for (size_t j = 0uz; j < curr.size(); ++j) {
+            box.extend(curr[j]);
+            lengths[j] += (curr[j] - prev[j]).norm();
+        }
+        prev = curr;
+    }
+
+    const float len = std::ranges::max(lengths);
     return {
-        .box = box,
-        .length = std::isfinite(len) ? len : std::numeric_limits<float>::max(),
+        .bounds = box,
+        .max_path_length = std::isfinite(len) ? len : std::numeric_limits<float>::max(),
     };
 }
 
-void BakeTrajectory(const Object& object, const int samples, std::vector<renderer::Float2x3>& trajectory) {
-    const auto& rig = object.rig;
+void SampleTransforms(const Trajectory& trajectory, const std::span<Float2x3> output) {
+    if (output.empty()) {
+        return;
+    }
 
-    const float step = 1.0f / static_cast<float>(samples);
-    auto rotations = BuildRotations(object, step);
-    trajectory.resize(samples);
+    const float step = trajectory.duration / static_cast<float>(output.size());
+    const float st = trajectory.st + (0.5f * step);
+    const auto& chain = trajectory.chain;
+    if (chain.links.empty()) {
+        SampleTranslation(chain, st, step, output);
+        return;
+    }
 
-    for (int i = 0; i < samples; ++i) {
-        const float t = (static_cast<float>(i) + 0.5f) * step;
-        Eigen::Affine2f node = Eigen::Affine2f::Identity();
-
-        for (size_t j = 0uz; j < rig.links.size(); ++j) {
-            const auto& link = rig.links[j];
-            auto& rot = rotations[j];
-
-            const Eigen::Vector2f pos = link.position.origin + link.position.extent * t;
-            const Eigen::Vector2f cmp = link.compensation.origin + link.compensation.extent * t;
-
-            const Eigen::Matrix2f linear = cmp.asDiagonal() * rot.origin.ToMatrix().transpose();
-
-            node.translation() = linear * (node.translation() - pos);
-            node.linear() = linear * node.linear();
-
-            rot.origin = rot.origin * rot.extent;
+    const auto& first = chain.links.front();
+    const auto rest = std::span{chain.links}.subspan<1uz>();
+    for (size_t i = 0uz; i < output.size(); ++i) {
+        const float t = st + (static_cast<float>(i) * step);
+        auto node = SamplingTransform(Evaluate(first, t), first.rot.Evaluate(t));
+        for (const auto& link : rest) {
+            const auto vals = Evaluate(link, t);
+            node.pretranslate(vals.head<2>());
+            node = SamplingLinear(vals, link.rot.Evaluate(t)) * node;
         }
+        node.pretranslate(chain.offset.Evaluate(t));
 
-        node.translation() += rig.pivot.origin + rig.pivot.extent * t;
-
-        trajectory[i] = {
+        output[i] = {
             {
                 {node(0, 0), node(0, 1), node(0, 2)},
                 {node(1, 0), node(1, 1), node(1, 2)},

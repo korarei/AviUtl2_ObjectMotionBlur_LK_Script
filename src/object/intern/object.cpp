@@ -17,6 +17,7 @@ import std;
 import blur.aviutl;
 
 import :cache;
+import :frame;
 import :motion;
 import :props;
 import :renderer;
@@ -26,76 +27,63 @@ namespace blur::object {
 namespace {
 namespace aul = blur::aviutl;
 
+[[nodiscard]] std::expected<motion::Trajectory, std::error_code> BuildMotion(
+    const frame::Stencil& stencil, const FILTER_PROC_VIDEO* const ctx, const motion::Settings& settings) noexcept {
+    const auto pull = [ctx, &settings]<size_t Curr, size_t N>(const std::span<const frame::Snapshot, N> input) noexcept
+        -> std::expected<motion::Trajectory, std::error_code> {
+        const auto sample = sync::Sampler::Pull(input, ctx);
+        if (!sample.has_value()) {
+            return std::unexpected(sample.error());
+        }
+        return motion::BuildTrajectory<Curr>(*sample, settings);
+    };
+
+    return stencil.Dispatch<motion::Trajectory>(pull);
+}
+
 bool Apply(FILTER_PROC_VIDEO* const ctx) {
-    if (ctx->object->width <= 0 || ctx->object->height <= 0) {
-        return false;
-    }
-
-    if (props::shutter::angle.value < motion::kEpsilon) {
-        return true;
-    }
-
+    const bool has_image = ctx->object->width > 0 && ctx->object->height > 0;
+    const bool should_blur = has_image && props::shutter::angle.value >= motion::kEpsilon;
     auto& instance = *static_cast<cache::Instance*>(ctx->userdata);
     const auto stencil = instance.Update(ctx);
     if (!stencil.has_value()) {
-        if (stencil.error() == make_error_code(cache::Error::kObjectIdConflict)) {
-            aul::logger::Error(stencil.error());
-        } else if (stencil.error() != make_error_code(cache::Error::kTooFewFrames)) {
-            aul::logger::Warn(stencil.error());
+        const auto ec = stencil.error();
+        if (ec == make_error_code(cache::Error::kObjectIdConflict)) {
+            aul::logger::Error(ec);
+        } else if (ec == make_error_code(cache::Error::kSnapshotUnavailable)) {
+            if (should_blur) {
+                aul::logger::Warn(L"snapshot unavailable for the current frame; skipping blur");
+            }
+        } else if (ec != make_error_code(cache::Error::kTooFewFrames)) {
+            aul::logger::Warn(ec);
         }
 
-        return true;
+        return has_image;
     }
 
-    const auto& [frames, curr] = *stencil;
-    if (!(frames[curr].time >= 0.0)) {
-        aul::logger::Warn(L"no motion data for this frame; skipping blur");
-        return true;
+    if (!should_blur) {
+        return has_image;
     }
 
-    std::array<sync::Snapshot, 2uz> hold{};
-    std::span<const sync::Snapshot, 2uz> input(hold);
-    if (curr >= 1uz && frames[curr - 1uz].time >= 0.0) {
-        input = frames.subspan(curr - 1uz).first<2uz>();
-    } else {
-        hold.fill(frames[curr]);
-    }
-
-    const auto synced = sync::Pull<2uz>(input, ctx);
-    if (!synced.has_value()) {
-        aul::logger::Error(synced.error());
+    const auto result = BuildMotion(*stencil, ctx,
+                                    {
+                                        .dims = Eigen::Vector2i(ctx->object->width, ctx->object->height).cast<float>(),
+                                        .smoothness = 0.5f,
+                                        .angle = static_cast<float>(props::shutter::angle.value),
+                                        .phase = static_cast<float>(props::shutter::phase.value),
+                                    });
+    if (!result.has_value()) {
+        aul::logger::Error(result.error());
         return false;
     }
-
-    motion::Trace<2uz> trace{
-        .pivots = synced->pivot(),
-    };
-    const auto trace_error = synced->ForEach([&trace](const sync::Sample<2uz>::Series& series) {
-        std::array<motion::Transform, 2uz> out{};
-        for (size_t j = 0uz; j < 2uz; ++j) {
-            out[j] = {
-                .position = series[j].pos,
-                .scale = series[j].scale,
-                .rotation = series[j].rot,
-            };
-        }
-        trace.transforms.Push(out);
-    });
-    if (trace_error != std::error_code{}) {
-        aul::logger::Error(trace_error);
-        return false;
-    }
-
-    const auto object = motion::BuildObject(
-        trace, Eigen::Vector2i(ctx->object->width, ctx->object->height).cast<float>(),
-        static_cast<float>(props::shutter::angle.value), static_cast<float>(props::shutter::phase.value));
+    const auto& trajectory = *result;
 
     const auto limit = aul::context::GetState() == aul::context::State::kRendering
                            ? static_cast<int>(props::sampling::render::sample_limit.value)
                            : static_cast<int>(props::sampling::viewport::sample_limit.value);
 
-    const auto metrics = motion::ComputeMetrics(object, std::max(limit / 8, 2));
-    const int required_samples = static_cast<int>(std::clamp(std::ceil(metrics.length) + 1.0f, 2.0f, 65536.0f));
+    const auto sweep = motion::MeasureSweep(trajectory, std::max(limit / 8, 2));
+    const int required_samples = static_cast<int>(std::clamp(std::ceil(sweep.max_path_length) + 1.0f, 2.0f, 65536.0f));
 
     const int32_t samples = std::clamp(limit, 2, required_samples);
 
@@ -104,8 +92,8 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
         Eigen::Vector2f resolution;
 
         if (props::resize.value) {
-            const auto size = metrics.box.sizes().array().ceil();
-            if (!size.allFinite() || !metrics.box.min().allFinite()) {
+            const auto size = sweep.bounds.sizes().array().ceil();
+            if (!size.allFinite() || !sweep.bounds.min().allFinite()) {
                 aul::logger::Error(L"non-finite image bounds");
                 return false;
             }
@@ -114,16 +102,16 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
                 aul::logger::Warn(L"image size exceeds 16384x16384");
 
                 resolution = size.cwiseMin(16384.0f);
-                origin = metrics.box.min() + ((size.matrix() - resolution) * 0.5f);
+                origin = sweep.bounds.min() + ((size.matrix() - resolution) * 0.5f);
             } else {
                 resolution = size;
-                origin = metrics.box.min();
+                origin = sweep.bounds.min();
             }
 
-            Eigen::Map<Eigen::Vector2f>(&ctx->param->cx) -= origin + (resolution - object.dimensions) * 0.5f;
+            Eigen::Map<Eigen::Vector2f>(&ctx->param->cx) -= origin + (resolution - trajectory.dims) * 0.5f;
         } else {
             origin = Eigen::Vector2f::Zero();
-            resolution = object.dimensions;
+            resolution = trajectory.dims;
         }
 
         if (!ctx->copy_image_resource(L"resource:image", nullptr)) {
@@ -188,8 +176,9 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
             return false;
         }
 
-        thread_local std::vector<renderer::Float2x3> trajectory;
-        motion::BakeTrajectory(object, samples, trajectory);
+        thread_local std::vector<renderer::Float2x3> matrices;
+        matrices.resize(samples);
+        motion::SampleTransforms(trajectory, matrices);
 
         int map_w = 0;
         {
@@ -204,7 +193,7 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
         const renderer::Target target{
             .image = img,
             .map = map,
-            .trajectory = trajectory,
+            .trajectory = matrices,
         };
 
         const renderer::Parameter param{
@@ -212,14 +201,14 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
                 {
 
                     {
-                        object.transform(0, 0),
-                        object.transform(0, 1),
-                        object.transform(0, 2),
+                        trajectory.pose(0, 0),
+                        trajectory.pose(0, 1),
+                        trajectory.pose(0, 2),
                     },
                     {
-                        object.transform(1, 0),
-                        object.transform(1, 1),
-                        object.transform(1, 2),
+                        trajectory.pose(1, 0),
+                        trajectory.pose(1, 1),
+                        trajectory.pose(1, 2),
                     },
                 },
             .origin =
@@ -229,8 +218,8 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
                 },
             .texel =
                 {
-                    1.0f / object.dimensions.x(),
-                    1.0f / object.dimensions.y(),
+                    1.0f / trajectory.dims.x(),
+                    1.0f / trajectory.dims.y(),
                 },
             .mix =
                 {

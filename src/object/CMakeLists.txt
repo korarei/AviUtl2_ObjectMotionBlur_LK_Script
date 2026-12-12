@@ -19,6 +19,7 @@ target_sources(blur_object
         TYPE CXX_MODULES
         FILES
             intern/cache.cppm
+            intern/frame.cppm
             intern/motion.cppm
             intern/props.cppm
             intern/renderer.cppm
@@ -40,6 +41,7 @@ target_link_libraries(blur_object
         blur_options
         Eigen3::Eigen
         blur_intern_aviutl
+        blur_intern_container
         blur_intern_error
         blur_intern_math
         blur_intern_string

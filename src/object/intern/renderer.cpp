@@ -8,7 +8,7 @@ module;
 
 module blur.object;
 
-import std;
+import std.compat;
 
 import blur.error;
 
