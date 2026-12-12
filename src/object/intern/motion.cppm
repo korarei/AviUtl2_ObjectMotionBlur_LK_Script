@@ -102,10 +102,10 @@ constexpr size_t kExtrapolationCount = [] {
 
 template <typename C>
     requires FixedExtent<kExtrapolationCount<C>> && (kExtrapolationCount<C> >= 2uz) &&
-             requires(const C& values) { values[0uz]; }
-[[nodiscard]] auto ExtrapolateBack(const C& values) {
+             requires(const C& vals) { vals[0uz]; }
+[[nodiscard]] auto ExtrapolateBack(const C& vals) {
     constexpr size_t n = kExtrapolationCount<C>;
-    using T = std::decay_t<decltype(values[0])>;
+    using T = std::decay_t<decltype(vals[0])>;
 
     return [&]<size_t... Is>(std::index_sequence<Is...>) -> T {
         constexpr auto weights = [] {
@@ -129,22 +129,21 @@ template <typename C>
 
         if constexpr (std::is_same_v<T, Transform>) {
             return Transform{
-                .position = values[0].position - clamp(values[0].position - ((values[Is].position * weights[Is]) + ...),
-                                                       3.0f * (values[1].position - values[0].position)),
-                .scale =
-                    (values[0].scale.array().log().matrix() -
-                     clamp(values[0].scale.array().log().matrix() -
-                               (((values[Is].scale.array().log() * weights[Is]) + ...)).matrix(),
-                           3.0f * (values[1].scale.array().log().matrix() - values[0].scale.array().log().matrix())))
-                        .array()
-                        .exp()
-                        .matrix()
-                        .cwiseMax(kEpsilon),
-                .rotation = values[0].rotation - clamp(values[0].rotation - ((values[Is].rotation * weights[Is]) + ...),
-                                                       3.0f * (values[1].rotation - values[0].rotation)),
+                .position = vals[0].position - clamp(vals[0].position - ((vals[Is].position * weights[Is]) + ...),
+                                                     3.0f * (vals[1].position - vals[0].position)),
+                .scale = (vals[0].scale.array().log().matrix() -
+                          clamp(vals[0].scale.array().log().matrix() -
+                                    (((vals[Is].scale.array().log() * weights[Is]) + ...)).matrix(),
+                                3.0f * (vals[1].scale.array().log().matrix() - vals[0].scale.array().log().matrix())))
+                             .array()
+                             .exp()
+                             .matrix()
+                             .cwiseMax(kEpsilon),
+                .rotation = vals[0].rotation - clamp(vals[0].rotation - ((vals[Is].rotation * weights[Is]) + ...),
+                                                     3.0f * (vals[1].rotation - vals[0].rotation)),
             };
         } else {
-            return T(values[0] - clamp(values[0] - ((values[Is] * weights[Is]) + ...), 3.0f * (values[1] - values[0])));
+            return T(vals[0] - clamp(vals[0] - ((vals[Is] * weights[Is]) + ...), 3.0f * (vals[1] - vals[0])));
         }
     }(std::make_index_sequence<n>{});
 }

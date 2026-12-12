@@ -11,285 +11,344 @@ module blur.object:storage;
 
 import std;
 
-import blur.aviutl;
+import blur.error;
 
 import :props;
 
-namespace blur::object {
-template <typename Fn, typename Writer>
-concept StorageEncoder = requires(const Fn& fn, Writer& dst) {
+namespace blur::object::storage {
+inline constexpr size_t kSlotBytes = 16000uz;
+inline constexpr size_t kCapacity = kSlotBytes * props::internal::slots.size();
+
+template <size_t Bytes>
+concept TransferSize = Bytes > 0uz && Bytes <= kCapacity;
+
+enum class Error : uint8_t {
+    kUnavailable = 1,
+    kNoData,
+    kRevisionUnavailable,
+    kRevisionMismatch,
+    kInvalidData,
+    kInvalidBuffer,
+    kResizeFailed,
+    kReadFailed,
+    kWriteFailed,
+    kClearFailed,
+    kCapacityExceeded,
+    kCountMismatch,
+};
+
+[[nodiscard]] std::error_code make_error_code(Error error) noexcept;
+
+template <typename Byte>
+    requires std::same_as<std::remove_const_t<Byte>, std::byte>
+class Cursor;
+
+using Reader = Cursor<const std::byte>;
+using Writer = Cursor<std::byte>;
+
+template <typename Fn>
+concept Encoder = requires(const Fn& fn, Writer& dst) {
     { std::invoke(fn, dst) } noexcept -> std::same_as<bool>;
 };
 
-template <typename Fn, typename Reader>
-concept StorageDecoder = requires(const Fn& fn, Reader& src, const size_t& count) {
-    { std::invoke(fn, src, count) } -> std::same_as<bool>;
+template <typename Fn>
+concept Decoder = requires(const Fn& fn, Reader& src) {
+    { std::invoke(fn, src) } -> std::same_as<bool>;
 };
 
-class Storage {
-  private:
-    static constexpr size_t kSlotBytes = 16000uz;
-    static constexpr size_t kCapacity = kSlotBytes * props::internal::slots.size();
+template <typename Fn, typename C>
+concept Processor = (std::same_as<C, Writer> && Encoder<Fn>) || (std::same_as<C, Reader> && Decoder<Fn>);
 
-    enum class State : uint8_t {
-        kReady,
-        kUnavailable,
-    };
+template <typename Byte>
+    requires std::same_as<std::remove_const_t<Byte>, std::byte>
+class Cursor {
+    using Buffer = std::conditional_t<std::is_const_v<Byte>, std::byte, const std::byte>;
 
-    static void Clear(const FILTER_PROC_VIDEO* ctx) noexcept;
-    static void Reset(const FILTER_PROC_VIDEO* ctx) noexcept;
+  public:
+    Cursor(const Cursor&) noexcept = delete;
+    Cursor& operator=(const Cursor&) noexcept = delete;
+    Cursor(Cursor&&) noexcept = delete;
+    Cursor& operator=(Cursor&&) noexcept = delete;
 
-    template <typename Byte>
-        requires std::same_as<std::remove_const_t<Byte>, std::byte>
-    class Cursor {
-        using Buffer = std::conditional_t<std::is_const_v<Byte>, std::byte, const std::byte>;
+    template <size_t Extent>
+    [[nodiscard]] bool Transfer(const std::span<Buffer, Extent> buf) noexcept {
+        if (buf.size() > remaining_) {
+            return false;
+        }
 
-      public:
-        Cursor(const Cursor&) noexcept = delete;
-        Cursor& operator=(const Cursor&) noexcept = delete;
-        Cursor(Cursor&&) noexcept = delete;
-        Cursor& operator=(Cursor&&) noexcept = delete;
-
-        template <size_t Extent>
-        [[nodiscard]] bool Transfer(const std::span<Buffer, Extent> buf) noexcept {
-            if (buf.size() > remaining_) {
-                return false;
+        if (buf.size() <= bytes_.size()) {
+            if (!buf.empty()) {
+                Copy(buf);
             }
-
-            for (std::span<Buffer> rest = buf; !rest.empty();) {
-                if (bytes_.empty()) {
-                    if (idx_ + 1uz >= props::internal::slots.size() ||
-                        !std::cmp_equal(props::internal::slots[idx_].size, kSlotBytes)) {
-                        return false;
-                    }
-
-                    bytes_ = Load(++idx_);
-                    if (bytes_.empty()) {
-                        return false;
-                    }
-                }
-
-                const size_t chunk = std::min(rest.size(), bytes_.size());
-                if constexpr (std::is_const_v<Byte>) {
-                    std::memcpy(rest.data(), bytes_.data(), chunk);
-                } else {
-                    std::memcpy(bytes_.data(), rest.data(), chunk);
-                }
-
-                bytes_ = bytes_.subspan(chunk);
-                remaining_ -= chunk;
-                rest = rest.subspan(chunk);
-            }
-
             return true;
         }
 
-      private:
-        friend class Storage;
-
-        explicit Cursor(const size_t offset) noexcept : idx_(offset / kSlotBytes), bytes_(Load(idx_)) {
-            const size_t pos = offset % kSlotBytes;
-            bytes_ = pos < bytes_.size() ? bytes_.subspan(pos) : std::span<Byte>{};
-        }
-        ~Cursor() noexcept = default;
-
-        void Begin(const size_t size) noexcept { remaining_ = size; }
-
-        [[nodiscard]] static std::span<Byte> Load(const size_t idx) noexcept {
-            const auto& slot = props::internal::slots[idx];
-            if (slot.value == nullptr || slot.size <= 0 || std::cmp_greater(slot.size, kSlotBytes)) {
-                return {};
-            }
-            return {static_cast<Byte*>(slot.value), static_cast<size_t>(slot.size)};
-        }
-
-        size_t idx_;
-        std::span<Byte> bytes_;
-        size_t remaining_ = 0uz;
-    };
-
-  public:
-    using Reader = Cursor<const std::byte>;
-    using Writer = Cursor<std::byte>;
-
-    enum class Result : uint8_t {
-        kOk,
-        kNoCache,
-        kReset,
-        kFailed,
-    };
-
-    template <size_t Bytes, typename Fn>
-        requires StorageEncoder<Fn, Writer> && (Bytes > 0uz && Bytes <= kCapacity)
-    [[nodiscard]] bool Rebuild(const FILTER_PROC_VIDEO* const ctx, const Fn& fill, const size_t count = 1uz) noexcept {
-        state_ = State::kUnavailable;
-
-        if (count > kCapacity / Bytes) {
-            blur::aviutl::logger::Warn(L"requested cache size exceeds capacity; clearing persistent cache");
-            Clear(ctx);
+        if (!std::cmp_equal(props::internal::slots[idx_].size, kSlotBytes)) {
             return false;
         }
 
-        auto* const revision = props::internal::revision.value;
-        if (revision == nullptr) {
-            blur::aviutl::logger::Warn(L"persistent cache revision is unavailable; skipping rebuild");
-            return false;
+        auto rest = buf.subspan(bytes_.size());
+
+        if (!bytes_.empty()) {
+            Copy(buf.first(bytes_.size()));
         }
 
-        const auto is_sized = [](const auto& slot, const size_t chunk) noexcept {
-            return std::cmp_equal(slot.size, chunk) && (chunk == 0uz || slot.value != nullptr);
-        };
-
-        for (size_t remaining = count * Bytes; auto& slot : props::internal::slots) {
-            const size_t chunk = std::min(remaining, kSlotBytes);
-            if (!is_sized(slot, chunk)) {
-                ctx->set_filter_item_data_size(&slot, static_cast<int>(chunk));
-
-                if (!is_sized(slot, chunk)) {
-                    blur::aviutl::logger::Error(L"could not set persistent cache size; clearing cache");
-                    Clear(ctx);
-                    return false;
-                }
-            }
-
-            remaining -= chunk;
-        }
-
-        Writer dst(0uz);
-        for (size_t i = 0uz; i < count; ++i) {
-            dst.Begin(Bytes);
-            if (!std::invoke(fill, dst) || dst.remaining_ != 0uz) {
-                blur::aviutl::logger::Error(L"incomplete persistent cache rebuild; clearing cache");
-                Clear(ctx);
+        while (!rest.empty()) {
+            if (idx_ + 1uz >= props::internal::slots.size()) {
                 return false;
             }
-        }
 
-        *revision = props::internal::Revision{};
-        if (count != 0uz) {
-            state_ = State::kReady;
+            bytes_ = Load(++idx_);
+
+            const size_t chunk = std::min(rest.size(), kSlotBytes);
+            if (bytes_.size() < chunk) {
+                return false;
+            }
+
+            Copy(rest.first(chunk));
+            rest = rest.subspan(chunk);
         }
 
         return true;
     }
 
-    template <size_t Bytes, typename Fn>
-        requires StorageEncoder<Fn, Writer> && (Bytes > 0uz && Bytes <= kCapacity)
-    [[nodiscard]] Result Write(const size_t idx, const FILTER_PROC_VIDEO* const ctx, const Fn& encode,
-                               const size_t count = 1uz) noexcept {
-        if (state_ == State::kUnavailable) {
-            return Result::kFailed;
+  private:
+    friend class Store;
+
+    explicit Cursor(const std::span<Byte> bytes) noexcept : idx_(0uz), bytes_(bytes) {}
+
+    explicit Cursor(const size_t offset) noexcept : idx_(offset / kSlotBytes), bytes_(Load(idx_)) {
+        const size_t pos = offset % kSlotBytes;
+        bytes_ = pos < bytes_.size() ? bytes_.subspan(pos) : std::span<Byte>{};
+    }
+    ~Cursor() noexcept = default;
+
+    void Copy(const std::span<Buffer> buf) noexcept {
+        if constexpr (std::is_const_v<Byte>) {
+            std::memcpy(buf.data(), bytes_.data(), buf.size());
+        } else {
+            std::memcpy(bytes_.data(), buf.data(), buf.size());
         }
 
-        constexpr size_t capacity = kCapacity / Bytes;
-        if (idx > capacity || count > capacity - idx) {
-            blur::aviutl::logger::Warn(L"write range exceeds persistent cache bounds; skipping write");
-            return Result::kFailed;
+        bytes_ = bytes_.subspan(buf.size());
+        remaining_ -= buf.size();
+    }
+
+    [[nodiscard]] bool CanTransfer(const size_t size) const noexcept {
+        if (size <= bytes_.size()) {
+            return true;
+        }
+
+        if (bytes_.empty() || !std::cmp_equal(props::internal::slots[idx_].size, kSlotBytes)) {
+            return false;
+        }
+
+        for (size_t slot = idx_ + 1uz, remaining = size - bytes_.size(); remaining != 0uz; ++slot) {
+            const size_t chunk = std::min(remaining, kSlotBytes);
+            if (Load(slot).size() < chunk) {
+                return false;
+            }
+
+            remaining -= chunk;
+        }
+
+        return true;
+    }
+
+    template <Processor<Cursor> Fn>
+    [[nodiscard]] bool Process(const size_t size,
+                               const Fn& fn) noexcept(std::is_nothrow_invocable_v<const Fn&, Cursor&>) {
+        remaining_ = size;
+        return std::invoke(fn, *this) && remaining_ == 0uz;
+    }
+
+    [[nodiscard]] static std::span<Byte> Load(const size_t idx) noexcept {
+        const auto& slot = props::internal::slots[idx];
+
+        if (slot.value == nullptr || slot.size <= 0 || std::cmp_greater(slot.size, kSlotBytes)) {
+            return {};
+        }
+
+        return {static_cast<Byte*>(slot.value), static_cast<size_t>(slot.size)};
+    }
+
+    size_t idx_;
+    std::span<Byte> bytes_;
+    size_t remaining_ = 0uz;
+};
+
+class Store {
+  private:
+    enum class State : uint8_t {
+        kDisabled,
+        kEnabled,
+    };
+
+    [[nodiscard]] static std::expected<size_t, std::error_code> ComputeSize() noexcept;
+    [[nodiscard]] std::error_code Clear(const FILTER_PROC_VIDEO* ctx) noexcept;
+
+  public:
+    template <size_t Bytes, Encoder Fn>
+        requires TransferSize<Bytes>
+    [[nodiscard]] static std::expected<std::array<std::byte, Bytes>, std::error_code> Encode(
+        const Fn& encode) noexcept {
+        std::array<std::byte, Bytes> buf{};
+        if (Writer dst{std::span<std::byte>{buf}}; !dst.Process(Bytes, encode)) {
+            return std::unexpected(make_error_code(Error::kWriteFailed));
+        }
+
+        return buf;
+    }
+
+    template <size_t Bytes, Encoder Fn>
+        requires TransferSize<Bytes>
+    [[nodiscard]] std::error_code Rebuild(const FILTER_PROC_VIDEO* const ctx, const Fn& fill,
+                                          const size_t count = 1uz) noexcept {
+        state_ = State::kDisabled;
+
+        if (count > kCapacity / Bytes) {
+            if (const auto ec = Clear(ctx); ec != std::error_code{}) {
+                return ec;
+            }
+
+            return make_error_code(Error::kCapacityExceeded);
+        }
+
+        auto* const revision = props::internal::revision.value;
+        if (revision == nullptr) {
+            return make_error_code(Error::kRevisionUnavailable);
+        }
+
+        for (size_t remaining = count * Bytes; auto& slot : props::internal::slots) {
+            const size_t chunk = std::min(remaining, kSlotBytes);
+
+            remaining -= chunk;
+
+            const auto is_sized = [&slot, chunk] noexcept {
+                return std::cmp_equal(slot.size, chunk) && (chunk == 0uz || slot.value != nullptr);
+            };
+
+            if (is_sized()) {
+                continue;
+            }
+
+            ctx->set_filter_item_data_size(&slot, static_cast<int>(chunk));
+            if (!is_sized()) {
+                if (const auto ec = Clear(ctx); ec != std::error_code{}) {
+                    return ec;
+                }
+
+                return make_error_code(Error::kResizeFailed);
+            }
+        }
+
+        Writer dst(0uz);
+        for (size_t i = 0uz; i < count; ++i) {
+            if (!dst.Process(Bytes, fill)) {
+                if (const auto ec = Clear(ctx); ec != std::error_code{}) {
+                    return ec;
+                }
+                return make_error_code(Error::kWriteFailed);
+            }
+        }
+
+        *revision = props::internal::Revision{};
+        if (count != 0uz) {
+            state_ = State::kEnabled;
+        }
+
+        return {};
+    }
+
+    template <size_t Bytes, Encoder Fn>
+        requires TransferSize<Bytes>
+    [[nodiscard]] std::error_code Write(const size_t idx, const FILTER_PROC_VIDEO* const ctx, const Fn& encode,
+                                        const size_t count = 1uz) noexcept {
+        if (state_ == State::kDisabled) {
+            return make_error_code(Error::kUnavailable);
+        }
+
+        if (constexpr size_t capacity = kCapacity / Bytes; idx > capacity || count > capacity - idx) {
+            return std::make_error_code(std::errc::result_out_of_range);
         }
 
         if (count == 0uz) {
-            return Result::kOk;
+            return {};
         }
 
-        const size_t offset = idx * Bytes;
-        Writer dst(offset);
-        if (const size_t size = count * Bytes; size > dst.bytes_.size()) {
-            const size_t last = offset + size - 1uz;
-            if (dst.bytes_.empty() || last % kSlotBytes >= Writer::Load(last / kSlotBytes).size()) {
-                state_ = State::kUnavailable;
-                blur::aviutl::logger::Warn(L"persistent cache write range is unavailable; skipping write");
-                return Result::kNoCache;
-            }
+        Writer dst(idx * Bytes);
+        if (!dst.CanTransfer(count * Bytes)) {
+            state_ = State::kDisabled;
+            return make_error_code(Error::kInvalidBuffer);
         }
 
         for (size_t i = 0uz; i < count; ++i) {
-            dst.Begin(Bytes);
-            if (!std::invoke(encode, dst) || dst.remaining_ != 0uz) {
-                blur::aviutl::logger::Error(L"incomplete persistent cache write; clearing cache");
-                Reset(ctx);
-                state_ = State::kUnavailable;
-                return Result::kReset;
+            if (!dst.Process(Bytes, encode)) {
+                if (const auto ec = Clear(ctx); ec != std::error_code{}) {
+                    return ec;
+                }
+
+                return make_error_code(Error::kWriteFailed);
             }
         }
 
-        return Result::kOk;
+        return {};
     }
 
-    template <size_t Bytes, typename Fn>
-        requires StorageDecoder<Fn, Reader> && (Bytes > 0uz && Bytes <= kCapacity)
-    [[nodiscard]] Result Restore(const Fn& decode) noexcept try {
-        state_ = State::kUnavailable;
+    template <size_t Bytes, Decoder Fn>
+        requires TransferSize<Bytes>
+    [[nodiscard]] std::error_code Restore(const size_t count, const Fn& decode) noexcept try {
+        state_ = State::kDisabled;
 
         {
             const auto* const revision = props::internal::revision.value;
             if (revision == nullptr) {
-                blur::aviutl::logger::Warn(L"persistent cache revision is unavailable; disabling persistence");
-                return Result::kFailed;
+                return make_error_code(Error::kRevisionUnavailable);
             }
 
             if (revision->value != props::internal::Revision{}.value) {
-                blur::aviutl::logger::Debug(L"incompatible persistent cache; skipping restore");
-                return Result::kNoCache;
+                return make_error_code(Error::kRevisionMismatch);
             }
         }
 
-        size_t count = 0uz;
-        {
-            size_t size = kCapacity;
-            const auto& slots = props::internal::slots;
-
-            if (const auto it = std::ranges::find_if_not(slots,
-                                                         [](const auto& slot) noexcept {
-                                                             return std::cmp_equal(slot.size, kSlotBytes) &&
-                                                                    slot.value != nullptr;
-                                                         });
-                it != slots.end()) {
-                if (it->size < 0 || std::cmp_greater_equal(it->size, kSlotBytes) ||
-                    (it->size != 0 && it->value == nullptr) ||
-                    !std::ranges::all_of(
-                        std::next(it), slots.end(), [](const auto& slot) noexcept { return slot.size == 0; })) {
-                    blur::aviutl::logger::Warn(L"invalid persistent cache layout; skipping restore");
-                    return Result::kNoCache;
-                }
-
-                size = (static_cast<size_t>(std::distance(slots.begin(), it)) * kSlotBytes) +
-                       static_cast<size_t>(it->size);
-            }
-
-            if (size % Bytes != 0uz) {
-                blur::aviutl::logger::Warn(L"unexpected trailing data in persistent cache; skipping restore");
-                return Result::kNoCache;
-            }
-
-            count = size / Bytes;
+        const auto size = ComputeSize();
+        if (!size.has_value()) {
+            return size.error();
+        }
+        if (*size % Bytes != 0uz) {
+            return make_error_code(Error::kInvalidData);
         }
 
-        if (count == 0uz) {
-            state_ = State::kReady;
-            return Result::kNoCache;
+        const size_t stored_count = *size / Bytes;
+        if (stored_count == 0uz) {
+            return make_error_code(Error::kNoData);
+        }
+        if (stored_count != count) {
+            return make_error_code(Error::kCountMismatch);
         }
 
         Reader src(0uz);
         for (size_t i = 0uz; i < count; ++i) {
-            src.Begin(Bytes);
-            if (!std::invoke(decode, src, std::as_const(count)) || src.remaining_ != 0uz) {
-                blur::aviutl::logger::Error(L"incomplete persistent cache read; aborting restore");
-                return Result::kFailed;
+            if (!src.Process(Bytes, decode)) {
+                return make_error_code(Error::kReadFailed);
             }
         }
 
-        state_ = State::kReady;
+        state_ = State::kEnabled;
 
-        return Result::kOk;
-    } catch (const std::exception& exception) {
-        blur::aviutl::logger::Error(exception.what());
-        return Result::kFailed;
+        return {};
+    } catch (const std::bad_alloc&) {
+        return std::make_error_code(std::errc::not_enough_memory);
+    } catch (const std::length_error&) {
+        return std::make_error_code(std::errc::value_too_large);
     } catch (...) {
-        blur::aviutl::logger::Error(L"unexpected exception while restoring persistent cache");
-        return Result::kFailed;
+        return make_error_code(error::generic::Error::kUnexpectedException);
     }
 
   private:
-    State state_ = State::kUnavailable;
+    State state_ = State::kDisabled;
 };
-}  // namespace blur::object
+}  // namespace blur::object::storage
+
+template <>
+struct std::is_error_code_enum<blur::object::storage::Error> : std::true_type {};

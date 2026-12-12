@@ -978,8 +978,6 @@ void Remove(const ID& id) {
     }
 }
 
-[[nodiscard]] Context CreateContext(ID3D11Texture2D* const dst) { return Context(dst); }
-
 std::error_code Context::Draw(const Sequence& sequence, const Parameter& param) const {
     struct {
         std::array<ComPtr<ID3D11ShaderResourceView>, 2uz> inputs{};
@@ -1096,6 +1094,8 @@ std::error_code Context::Draw(const Sequence& sequence, const Parameter& param) 
 
     return Blur(rtv.Get(), inputs, param, session->vp);
 }
+
+[[nodiscard]] Context CreateContext(ID3D11Texture2D* const dst) { return Context(dst); }
 
 std::error_code Render(ID3D11Texture2D* const dst, const FunctionRef callback) {
     const std::scoped_lock lock(d3d::mutex);

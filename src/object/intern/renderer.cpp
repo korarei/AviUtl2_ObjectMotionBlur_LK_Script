@@ -152,8 +152,6 @@ void Release() {
 }
 }  // namespace
 
-[[nodiscard]] Context CreateContext(ID3D11Texture2D* const dst) { return Context(dst); }
-
 std::error_code Context::Draw(const Target& target, const Parameter& param) const {
     static constexpr ID3D11ShaderResourceView* null_srvs[3uz] = {nullptr, nullptr, nullptr};
 
@@ -256,6 +254,8 @@ std::error_code Context::Draw(const Target& target, const Parameter& param) cons
 
     return {};
 }
+
+[[nodiscard]] Context CreateContext(ID3D11Texture2D* const dst) { return Context(dst); }
 
 std::error_code Render(ID3D11Texture2D* const dst, const FunctionRef callback) {
     const std::scoped_lock lock(d3d::mutex);

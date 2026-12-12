@@ -27,11 +27,6 @@ namespace {
 namespace aul = blur::aviutl;
 
 bool Apply(FILTER_PROC_VIDEO* const ctx) {
-    if (ctx->object->index < 0 || ctx->object->index >= ctx->object->num) {
-        aul::logger::Warn(L"Unable to determine object count");
-        return true;
-    }
-
     if (ctx->object->width <= 0 || ctx->object->height <= 0) {
         return false;
     }
@@ -41,14 +36,21 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
     }
 
     auto& instance = *static_cast<cache::Instance*>(ctx->userdata);
-    const auto [frames, curr] = instance.Update(ctx);
+    const auto stencil = instance.Update(ctx);
+    if (!stencil.has_value()) {
+        if (stencil.error() != make_error_code(cache::Error::kTooFewFrames)) {
+            aul::logger::Warn(stencil.error());
+        }
+
+        return true;
+    }
+
+    const auto& [frames, curr] = *stencil;
 
     std::array<sync::Snapshot, 2uz> hold{};
     std::span<const sync::Snapshot, 2uz> input(hold);
     if (curr >= 1uz && frames[curr - 1uz].time >= 0.0) {
         input = frames.subspan(curr - 1uz).first<2uz>();
-    } else if (frames.empty()) {
-        hold.fill(sync::Capture(ctx));
     } else {
         hold.fill(frames[curr]);
     }

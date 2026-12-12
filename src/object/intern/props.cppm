@@ -111,6 +111,8 @@ FILTER_ITEM_CHECK resize(L"Resize", true);
 FILTER_ITEM_CHECK diagnostics(L"Diagnostics", false);
 namespace internal {
 struct Revision {
+    static constexpr uint64_t kInvalid = 0u;
+
     uint64_t value = 2u;
 };
 
