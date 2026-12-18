@@ -1,26 +1,21 @@
-#include "../scene.hpp"
+#include "src/scene/scene.hpp"
 
 #include <algorithm>
 #include <format>
 #include <utility>
 
-#pragma warning(push)
-#pragma warning(disable : 4201)  // 非標準の無名構造体 (filter2.h FILTER_ITEM_COLOR)
 #include <filter2.h>
-#pragma warning(pop)
 
-#include <intern/aviutl/aviutl.hpp>
-#include <intern/string.hpp>
+#include "src/scene/intern/instance.hpp"
+#include "src/scene/intern/render.hpp"
 
-#include "instance.hpp"
-#include "render.hpp"
+import blur.aviutl;
 
 namespace {
 namespace aul = blur::aviutl;
-namespace string = blur::string;
 namespace renderer = blur::scene::renderer;
 
-using Instance = blur::scene::Instance;
+using blur::scene::Instance;
 
 constexpr float kEpsilon = 1.0e-5f;
 
@@ -91,7 +86,7 @@ auto& value = control.value;
 }  // namespace view
 }  // namespace properties
 
-bool Apply(FILTER_PROC_VIDEO* ctx) {
+bool Apply(FILTER_PROC_VIDEO* const ctx) {
     namespace props = properties;
 
     if (ctx->object->width <= 0 || ctx->object->height <= 0) {
@@ -99,7 +94,7 @@ bool Apply(FILTER_PROC_VIDEO* ctx) {
     }
 
     if (ctx->object->num != 1) {
-        aul::logger::Error(L"This effect only supports a single object");
+        aul::logger::Error(L"only one object supported");
         return false;
     }
 
@@ -118,8 +113,7 @@ bool Apply(FILTER_PROC_VIDEO* ctx) {
         auto* const object = ctx->edit->find_object(ctx->object->effect_layer, frame);
 
         if (object == nullptr) {
-            aul::logger::Error(
-                std::format(L"No object exists at layer {}, frame {}", ctx->object->effect_layer + 1, frame));
+            aul::logger::Error(std::format(L"no object at layer {}, frame {}", ctx->object->effect_layer + 1, frame));
             return false;
         }
 
@@ -132,7 +126,7 @@ bool Apply(FILTER_PROC_VIDEO* ctx) {
     }
 
     if (!ctx->copy_image_resource(L"resource:reference", nullptr)) {
-        aul::logger::Error(L"Failed to copy image 'object' to image 'resource:reference'");
+        aul::logger::Error(L"failed to copy image 'object' to 'resource:reference'");
         return false;
     }
 
@@ -148,13 +142,13 @@ bool Apply(FILTER_PROC_VIDEO* ctx) {
             constexpr PIXEL_RGBA opaque{255, 255, 255, 255};
             ctx->create_image_resource(L"resource:depth", &opaque, 1, 1);
         } else if (ctx->get_image_object(depth_layer, 0.0) == nullptr) {
-            aul::logger::Error(std::format(L"No object exists at layer {}, frame {}", depth_layer + 1, frame));
+            aul::logger::Error(std::format(L"no object at layer {}, frame {}", depth_layer + 1, frame));
             return false;
         } else {
             const auto src = std::format(L"layer:{}+", depth_layer);
 
             if (!ctx->copy_image_resource(L"resource:depth", src.c_str())) {
-                aul::logger::Error(std::format(L"Failed to copy image '{}' to image 'resource:depth'", src));
+                aul::logger::Error(std::format(L"failed to copy image '{}' to 'resource:depth'", src));
                 return false;
             }
         }
@@ -206,7 +200,7 @@ bool Apply(FILTER_PROC_VIDEO* ctx) {
                                    ctx->object->height);
     } else {
         if (!ctx->copy_image_resource(L"resource:target", nullptr)) {
-            aul::logger::Error(L"Failed to copy image 'object' to image 'resource:target'");
+            aul::logger::Error(L"failed to copy image 'object' to 'resource:target'");
             return false;
         }
     }
@@ -222,15 +216,14 @@ bool Apply(FILTER_PROC_VIDEO* ctx) {
         .depth = ctx->get_image_resource_texture2d(L"resource:depth"),
     };
 
-    if (dst == nullptr || sequence.inputs[0uz] == nullptr || sequence.inputs[1uz] == nullptr ||
-        sequence.depth == nullptr) {
-        aul::logger::Error(L"Failed to get 'ID3D11Texture2D' pointers");
+    if (dst == nullptr || sequence.inputs[0] == nullptr || sequence.inputs[1] == nullptr || sequence.depth == nullptr) {
+        aul::logger::Error(L"failed to get 'ID3D11Texture2D' pointers");
         return false;
     }
 
     const float amount = std::max(angle / 360.0f, 0.0f);
 
-    const int32_t sample_limit = aul::context::GetEditorState() == aul::context::EditorState::kExporting
+    const int32_t sample_limit = aul::context::GetState() == aul::context::State::kRendering
                                      ? static_cast<int32_t>(props::sampling::render::sample_limit.value)
                                      : static_cast<int32_t>(props::sampling::viewport::sample_limit.value);
 
@@ -249,16 +242,16 @@ bool Apply(FILTER_PROC_VIDEO* ctx) {
         renderer::Render(dst, [&sequence, &param](const renderer::Context& ctx) { return ctx.Draw(sequence, param); });
 
     if (ec != std::error_code{}) {
-        aul::logger::Error(ec.message());
+        aul::logger::Error(ec);
         return false;
     }
 
     return true;
 }
 
-void* Init([[maybe_unused]] int64_t id) { return new Instance{}; }
+void* Init([[maybe_unused]] const int64_t id) { return new Instance{}; }
 
-void Deinit([[maybe_unused]] int64_t id, void* userdata) {
+void Deinit([[maybe_unused]] const int64_t id, void* const userdata) {
     auto* const instance = static_cast<Instance*>(userdata);
     renderer::Remove(instance->id);
     delete instance;
@@ -290,7 +283,7 @@ constinit FILTER_PLUGIN_TABLE desc{
     .flag = FILTER_PLUGIN_TABLE::FLAG_VIDEO | FILTER_PLUGIN_TABLE::FLAG_FILTER | FILTER_PLUGIN_TABLE::FLAG_USERDATA,
     .name = L"SceneMotionBlur_K",
     .label = L"ぼかし",
-    .information = L"SceneMotionBlur_K v" VERSION L" by Korarei",
+    .information = L"SceneMotionBlur_K v" PROJECT_VERSION L" by Korarei",
     .items = props,
     .func_proc_video = Apply,
     .func_proc_audio = nullptr,
@@ -300,7 +293,7 @@ constinit FILTER_PLUGIN_TABLE desc{
 }  // namespace
 
 namespace blur::scene {
-void Register(HOST_APP_TABLE* host) {
+void Register(HOST_APP_TABLE* const host) {
     host->register_filter_plugin(&desc);
 
     host->register_clear_cache_handler([]([[maybe_unused]] EDIT_SECTION* edit) { renderer::Reset(); });

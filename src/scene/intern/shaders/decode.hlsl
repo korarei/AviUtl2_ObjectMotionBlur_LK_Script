@@ -31,19 +31,19 @@ inline SampleCoords GetSampleCoords(float2 pos, uint2 size) {
     return coords;
 }
 
-inline float3 LoadFlow(uint index, int2 loc) {
-    const float2 flow = flow_maps[index].Load(int3(loc, 0));
-    const float cost = cost_maps[index].Load(int3(loc, 0));
+inline float3 LoadFlow(uint idx, int2 loc) {
+    const float2 flow = flow_maps[idx].Load(int3(loc, 0));
+    const float cost = cost_maps[idx].Load(int3(loc, 0));
     return float3(flow * rcp(32.0), cost * rcp(255.0));
 }
 
-float3 SampleFlow(uint index, float2 pos, uint2 size) {
+float3 SampleFlow(uint idx, float2 pos, uint2 size) {
     const SampleCoords coords = GetSampleCoords(pos, size);
 
-    const float3 f00 = LoadFlow(index, coords.position[0][0]);
-    const float3 f10 = LoadFlow(index, coords.position[1][0]);
-    const float3 f01 = LoadFlow(index, coords.position[0][1]);
-    const float3 f11 = LoadFlow(index, coords.position[1][1]);
+    const float3 f00 = LoadFlow(idx, coords.position[0][0]);
+    const float3 f10 = LoadFlow(idx, coords.position[1][0]);
+    const float3 f01 = LoadFlow(idx, coords.position[0][1]);
+    const float3 f11 = LoadFlow(idx, coords.position[1][1]);
 
     return lerp(lerp(f00, f10, coords.t.x), lerp(f01, f11, coords.t.x), coords.t.y);
 }

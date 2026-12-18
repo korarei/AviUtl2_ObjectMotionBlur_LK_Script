@@ -18,6 +18,7 @@ AviUtl ExEdit2 向け軽量モーションブラーエフェクト．
 - [AviUtl ExEdit2 v2.1.10](https://spring-fragrance.mints.ne.jp/aviutl/)
 
 > [!CAUTION]
+>
 > - v2.1.10 以降必須．
 > - `SceneMotionBlur_K` の利用には Turing 世代以降の NVIDIA GPU (GeForce RTX シリーズ / GTX 166x シリーズ等) が必要．
 
@@ -123,6 +124,7 @@ AviUtl ExEdit2 向け軽量モーションブラーエフェクト．
 > **Note**
 >
 > グラデーションマップの仕様:
+>
 > - 横軸: 輝度
 > - 縦軸: ブラー進捗
 
@@ -221,7 +223,7 @@ AviUtl ExEdit2 向け軽量モーションブラーエフェクト．
 
 ## ビルド方法
 
-[リリース用ワークフロー](./.github/workflows/releaser.yml)を参照されたい．
+[リリース用ワークフロー](./.github/workflows/release.yml)を参照されたい．
 
 ## ライセンス
 

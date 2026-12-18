@@ -1,0 +1,6 @@
+{
+  "builtin-baseline": "79db22a0434737f8677deeff75768f1bd947244e",
+  "dependencies": [
+    "eigen3"
+  ]
+}

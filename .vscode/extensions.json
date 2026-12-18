@@ -1,0 +1,9 @@
+{
+  "recommendations": [
+    "EditorConfig.EditorConfig",
+    "llvm-vs-code-extensions.vscode-clangd",
+    "redhat.vscode-yaml",
+    "rvben.rumdl",
+    "tombi-toml.tombi"
+  ]
+}

@@ -1,37 +1,48 @@
-cmake_minimum_required(VERSION 3.20.0)
-
-project(ObjectMotionBlur LANGUAGES CXX)
-
 find_package(Eigen3 CONFIG REQUIRED)
 
-add_library(${PROJECT_NAME} OBJECT
+add_library(blur_object OBJECT
+    intern/cache.cpp
+    intern/motion.cpp
     intern/object.cpp
-    intern/render.cpp
+    intern/renderer.cpp
+    intern/storage.cpp
+    intern/sync.cpp
 )
 
-include(${CMAKE_SCRIPTS}/CompileShaders.cmake)
-
-set(VERTEX_SHADERS
-    "${CMAKE_CURRENT_SOURCE_DIR}/intern/shaders/fullscreen.hlsl"
-)
-
-set(PIXEL_SHADERS
-    "${CMAKE_CURRENT_SOURCE_DIR}/intern/shaders/blur.hlsl"
-)
-
-compile_vertex_shaders(${PROJECT_NAME} "${VERTEX_SHADERS}")
-compile_pixel_shaders(${PROJECT_NAME} "${PIXEL_SHADERS}")
-
-
-target_include_directories(${PROJECT_NAME}
+target_sources(blur_object
     PUBLIC
-        "${CMAKE_SOURCE_DIR}"
-)
-
-target_link_libraries(${PROJECT_NAME}
+        FILE_SET CXX_MODULES
+        FILES
+            object.cppm
     PRIVATE
-        Eigen3::Eigen
-        AviUtl
+        FILE_SET intern_modules
+        TYPE CXX_MODULES
+        FILES
+            intern/cache.cppm
+            intern/frame.cppm
+            intern/motion.cppm
+            intern/props.cppm
+            intern/renderer.cppm
+            intern/storage.cppm
+            intern/sync.cppm
 )
 
-target_compile_features(${PROJECT_NAME} PUBLIC cxx_std_23)
+blur_target_shaders(blur_object
+    VERTEX
+        intern/shaders/fullscreen.hlsl
+    PIXEL
+        intern/shaders/blur.hlsl
+)
+
+target_link_libraries(blur_object
+    PUBLIC
+        extern_aviutl2_sdk
+    PRIVATE
+        blur_options
+        Eigen3::Eigen
+        blur_intern_aviutl
+        blur_intern_container
+        blur_intern_error
+        blur_intern_math
+        blur_intern_string
+)

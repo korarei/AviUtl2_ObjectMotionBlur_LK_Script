@@ -1,0 +1,18 @@
+CompileFlags:
+  CompilationDatabase: build/.clangd
+
+Diagnostics:
+  UnusedIncludes: Strict
+
+Completion:
+  HeaderInsertion: Never
+
+---
+If:
+  PathMatch: [build/.*, extern/.*]
+
+Diagnostics:
+  Suppress: "*"
+
+Index:
+  Background: Skip
