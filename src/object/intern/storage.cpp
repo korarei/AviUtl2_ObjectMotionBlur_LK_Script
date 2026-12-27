@@ -18,10 +18,14 @@ class ErrorCategory final : public std::error_category {
                 return "storage unavailable";
             case Error::kNoData:
                 return "no data";
+            case Error::kCapacityExceeded:
+                return "storage capacity exceeded";
             case Error::kRevisionUnavailable:
                 return "revision unavailable";
             case Error::kRevisionMismatch:
                 return "revision mismatch";
+            case Error::kSizeMismatch:
+                return "stored size mismatch";
             case Error::kInvalidData:
                 return "invalid data";
             case Error::kInvalidBuffer:
@@ -34,10 +38,6 @@ class ErrorCategory final : public std::error_category {
                 return "failed to write data";
             case Error::kClearFailed:
                 return "failed to clear data";
-            case Error::kCapacityExceeded:
-                return "storage capacity exceeded";
-            case Error::kSizeMismatch:
-                return "stored byte size mismatch";
         }
 
         return "unknown error";

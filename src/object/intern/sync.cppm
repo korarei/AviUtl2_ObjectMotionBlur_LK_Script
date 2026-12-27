@@ -12,8 +12,8 @@ import :frame;
 
 namespace blur::object::sync {
 enum class Error : uint8_t {
-    kGetOutputImageParamFailed = 1u,
-    kNonFiniteValue,
+    kNonFiniteValue = 1u,
+    kGetTransformFailed,
 };
 
 [[nodiscard]] std::error_code make_error_code(Error error) noexcept;
@@ -42,11 +42,14 @@ class Sampler {
                 for (size_t idx = 0uz; idx < N; ++idx) {
                     const auto& snapshot = snapshots[idx];
                     const double time_offset = snapshot.time() - ctx->object->time;
+                    if (!std::isfinite(time_offset)) {
+                        return make_error_code(Error::kNonFiniteValue);
+                    }
 
                     {
                         OBJECT_IMAGE_PARAM base{};
                         if (!ctx->get_output_image_param(nullptr, time_offset, &base, sizeof(base))) {
-                            return make_error_code(Error::kGetOutputImageParamFailed);
+                            return make_error_code(Error::kGetTransformFailed);
                         }
 
                         const auto& offset = snapshot.offset();
@@ -108,6 +111,7 @@ class Sampler {
                                 },
                         };
 
+                        // Match upstream transforms by depth because layers and object IDs can change between frames.
                         const auto collect = [&result, idx](const size_t depth, const frame::Transform& val) noexcept {
                             return result->StoreEmpty(depth, idx, val);
                         };
@@ -219,7 +223,14 @@ class Sampler {
                 return *range == 0 ? std::numeric_limits<int>::max() : *range;
             };
 
-            const int frame = NumericCast<int>(time.frame + 1e-8);
+            // Compensate for rounding errors just below an integer frame before truncation.
+            const double val = time.frame + 1e-8;
+            if (val >= std::numeric_limits<int>::max() + 1.0) {
+                return std::make_error_code(std::errc::result_out_of_range);
+            }
+
+            const int frame = static_cast<int>(val);
+
             size_t depth = 0uz;
 
             for (int cursor = layer.target - 1; cursor >= layer.min; --cursor) {

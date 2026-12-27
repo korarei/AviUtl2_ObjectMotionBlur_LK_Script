@@ -56,6 +56,7 @@ template <typename Derived>
 
     const Eigen::Vector2f v_st = (c1 + (c2 * (2.0f * st))).matrix();
     const Eigen::Vector2f v_ed = (c1 + (c2 * (2.0f * ed))).matrix();
+    // Velocity is linear, so v_st + v_ed gives 2 * v_mid for the two-interval trapezoidal rule.
     const Eigen::Vector2f v_mid2 = v_st + v_ed;
     const Eigen::Array<float, 2, 4, Eigen::RowMajor> vels{
         {v_st.x(), v_mid2.x(), v_ed.x(), 0.0f},

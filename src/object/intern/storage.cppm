@@ -8,16 +8,16 @@ namespace blur::object::storage {
 enum class Error : uint8_t {
     kUnavailable = 1u,
     kNoData,
+    kCapacityExceeded,
     kRevisionUnavailable,
     kRevisionMismatch,
+    kSizeMismatch,
     kInvalidData,
     kInvalidBuffer,
     kResizeFailed,
     kReadFailed,
     kWriteFailed,
     kClearFailed,
-    kCapacityExceeded,
-    kSizeMismatch,
 };
 
 [[nodiscard]] std::error_code make_error_code(Error error) noexcept;

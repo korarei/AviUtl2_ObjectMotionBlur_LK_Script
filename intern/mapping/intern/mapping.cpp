@@ -27,10 +27,12 @@ using Handle = std::unique_ptr<void, decltype([](HANDLE handle) noexcept { Close
 }
 
 [[nodiscard]] std::expected<Handle, std::error_code> CreateTempFile() noexcept {
+    constexpr size_t max_attempts = 4uz;
     constexpr size_t dir_capacity = MAX_PATH + 1uz;
+    constexpr std::wstring_view prefix = L"au-mb";
     constexpr size_t guid_len = std::wstring_view{L"00000000-0000-0000-0000-000000000000"}.size();
     constexpr wchar_t suffix[] = L".tmp";
-    constexpr size_t capacity = (dir_capacity - 1uz) + guid_len + std::size(suffix);
+    constexpr size_t capacity = (dir_capacity - 1uz) + prefix.size() + 1uz + guid_len + std::size(suffix);
 
     static auto* const get_temp_path = [] noexcept {
         auto* const kernel = GetModuleHandleW(L"kernel32.dll");
@@ -43,39 +45,45 @@ using Handle = std::unique_ptr<void, decltype([](HANDLE handle) noexcept { Close
     }();
 
     std::array<wchar_t, capacity> path{};
-    {
-        const auto len = get_temp_path(static_cast<DWORD>(dir_capacity), path.data());
-        if (len == 0u) {
-            return std::unexpected(GetLastErrorCode());
-        }
-
-        if (len >= dir_capacity) {
-            return std::unexpected(std::make_error_code(std::errc::filename_too_long));
-        }
-
-        const auto name = std::span{path}.subspan(len - 1uz);
-        {
-            GUID guid{};
-            if (const auto hr = CoCreateGuid(&guid); FAILED(hr)) {
-                return std::unexpected(std::error_code{static_cast<int>(hr), std::system_category()});
-            }
-
-            if (StringFromGUID2(guid, name.data(), static_cast<int>(name.size())) == 0) {
-                return std::unexpected(std::make_error_code(std::errc::no_buffer_space));
-            }
-        }
-
-        name.front() = L'\\';
-        std::ranges::copy(suffix, name.subspan<1uz + guid_len>().begin());
-    }
-
-    auto* const file = CreateFileW(path.data(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, CREATE_NEW,
-                                   FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
-    if (file == INVALID_HANDLE_VALUE) {
+    const auto len = get_temp_path(static_cast<DWORD>(dir_capacity), path.data());
+    if (len == 0u) {
         return std::unexpected(GetLastErrorCode());
     }
 
-    return Handle{file};
+    if (len >= dir_capacity) {
+        return std::unexpected(std::make_error_code(std::errc::filename_too_long));
+    }
+
+    const auto name = std::span{path}.subspan(len);
+    std::ranges::copy(prefix, name.begin());
+    const auto guid_dst = name.subspan<prefix.size()>();
+
+    for (size_t attempt = 0uz; attempt < max_attempts; ++attempt) {
+        GUID guid{};
+        if (const auto hr = CoCreateGuid(&guid); FAILED(hr)) {
+            return std::unexpected(std::error_code{static_cast<int>(hr), std::system_category()});
+        }
+
+        if (StringFromGUID2(guid, guid_dst.data(), static_cast<int>(guid_dst.size())) == 0) {
+            return std::unexpected(std::make_error_code(std::errc::no_buffer_space));
+        }
+
+        guid_dst.front() = L'-';
+        std::ranges::copy(suffix, guid_dst.subspan<1uz + guid_len>().begin());
+
+        auto* const file = CreateFileW(path.data(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                                       FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+        if (file != INVALID_HANDLE_VALUE) {
+            return Handle{file};
+        }
+
+        const auto err = GetLastError();
+        if (err != static_cast<DWORD>(ERROR_FILE_EXISTS)) {
+            return std::unexpected(std::error_code{static_cast<int>(err), std::system_category()});
+        }
+    }
+
+    return std::unexpected(std::error_code{static_cast<int>(ERROR_FILE_EXISTS), std::system_category()});
 }
 }  // namespace
 
@@ -91,8 +99,9 @@ std::expected<File, std::error_code> File::Create(const size_t size) noexcept {
             return std::unexpected(file.error());
         }
 
-        mapping.reset(CreateFileMappingW(file->get(), nullptr, PAGE_READWRITE, static_cast<DWORD>(size >> 32u),
-                                         static_cast<DWORD>(size), nullptr));
+        const uint64_t bytes = size;
+        mapping.reset(CreateFileMappingW(file->get(), nullptr, PAGE_READWRITE, static_cast<DWORD>(bytes >> 32u),
+                                         static_cast<DWORD>(bytes), nullptr));
         if (mapping == nullptr) {
             return std::unexpected(GetLastErrorCode());
         }

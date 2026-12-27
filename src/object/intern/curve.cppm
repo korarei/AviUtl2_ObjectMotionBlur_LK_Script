@@ -61,6 +61,7 @@ class Quadratic {
     Coeffs coeffs_;
 };
 
+// Time is measured in frames from the current frame, with positive values pointing into the past.
 template <size_t Curr, size_t N>
     requires(N >= 2uz && N <= 3uz && Curr < N)
 class Fitter {
@@ -77,7 +78,8 @@ class Fitter {
   public:
     explicit constexpr Fitter(const float smoothness) noexcept {
         if constexpr (N == 3uz) {
-            bias_ = std::max(1.0f + (3.0f * smoothness), 5.0f * smoothness);
+            const float s = std::clamp(smoothness, 0.0f, 1.0f);
+            bias_ = 1.0f + (2.0f * s * (1.0f + s));
         }
     }
 

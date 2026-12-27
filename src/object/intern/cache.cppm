@@ -11,10 +11,12 @@ import :storage;
 namespace blur::object::cache {
 enum class Error : uint8_t {
     kTooFewFrames = 1u,
-    kInvalidCount,
-    kInvalidIndex,
+    kUnknownObjectCount,
+    kInvalidObjectCount,
+    kObjectCountConflict,
     kObjectIdConflict,
-    kLengthMismatch,
+    kInvalidObjectIndex,
+    kFrameCountMismatch,
     kSnapshotUnavailable,
 };
 
@@ -38,8 +40,12 @@ class Instance {
     };
 
     struct Identity {
+        int64_t epoch;
         int64_t id;
         int32_t frame;
+        int32_t objects;
+        std::expected<int32_t, Error> next_idx{0};
+        bool is_redraw = false;
     };
 
     class Collection {
@@ -79,15 +85,13 @@ class Instance {
 
         // NOLINTBEGIN(readability-redundant-inline-specifier)
         [[nodiscard]] inline size_t frames() const noexcept { return frames_.size(); }
-        [[nodiscard]] inline size_t objects() const noexcept { return last_.size(); }
-        [[nodiscard]] inline std::optional<Identity>& last(const size_t object_idx) noexcept {
-            return last_[object_idx];
-        }
+        [[nodiscard]] inline size_t objects() const noexcept { return objects_; }
         // NOLINTEND(readability-redundant-inline-specifier)
 
         [[nodiscard]] Usage usage() const noexcept;
 
         [[nodiscard]] bool IsInitialized(size_t frame_idx) const noexcept;
+        void Invalidate(size_t frame_idx) noexcept;
 
         template <typename Fn>
             requires requires(const Fn& fn, const Accessor& access) {
@@ -101,20 +105,24 @@ class Instance {
         }
 
       private:
-        std::vector<std::optional<Identity>> last_;
+        size_t objects_ = 0uz;
         std::vector<frame::Snapshot*> frames_;
         mapping::File mapping_;
     };
 
-    [[nodiscard]] static std::expected<Layout, std::error_code> Validate(const FILTER_PROC_VIDEO* ctx) noexcept;
-    [[nodiscard]] std::error_code Init(const Layout& layout, const FILTER_PROC_VIDEO* ctx) noexcept;
+    [[nodiscard]] std::expected<Layout, std::error_code> Validate(int32_t frame, bool is_reference,
+                                                                  const FILTER_PROC_VIDEO* ctx) noexcept;
+    void Invalidate(int32_t frame, const FILTER_PROC_VIDEO* ctx) noexcept;
+    [[nodiscard]] std::error_code Init(const Layout& layout, bool is_reference, const FILTER_PROC_VIDEO* ctx) noexcept;
     [[nodiscard]] std::error_code Rebuild(const FILTER_PROC_VIDEO* ctx) noexcept;
     void Persist(size_t idx, const frame::Snapshot& snapshot, const FILTER_PROC_VIDEO* ctx) noexcept;
-    [[nodiscard]] std::error_code Restore(const Layout& layout) noexcept;
+    [[nodiscard]] std::error_code Restore(const Layout& layout, double last_time) noexcept;
 
     Collection collection_;
+    std::optional<Identity> identity_;
     storage::Store storage_;
     bool is_cleared_ = false;
+    bool should_rebuild_ = false;
 };
 }  // namespace blur::object::cache
 

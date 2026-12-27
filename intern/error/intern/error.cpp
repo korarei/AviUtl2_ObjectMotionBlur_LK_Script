@@ -57,18 +57,18 @@ class ErrorCategory final : public std::error_category {
                 return "object not found";
             case Error::kStillDrawing:
                 return "device still drawing";
+            case Error::kTimedOut:
+                return "wait timed out";
             case Error::kTooManyStateObjects:
                 return "too many state objects";
             case Error::kTooManyViewObjects:
                 return "too many view objects";
             case Error::kUnsupported:
                 return "unsupported";
-            case Error::kWaitTimeout:
-                return "wait timed out";
             case Error::kCreateBufferFailed:
                 return "failed to create buffer";
             case Error::kCreateTexture2DFailed:
-                return "failed to create texture 2d";
+                return "failed to create 2D texture";
             case Error::kCreateRenderTargetViewFailed:
                 return "failed to create render target view";
             case Error::kCreateShaderResourceViewFailed:
@@ -136,14 +136,14 @@ std::error_code ToErrorCode(const HRESULT hr, const Error fallback) noexcept {
             return Error::kNotFound;
         case DXGI_ERROR_WAS_STILL_DRAWING:
             return Error::kStillDrawing;
+        case DXGI_ERROR_WAIT_TIMEOUT:
+            return Error::kTimedOut;
         case D3D11_ERROR_TOO_MANY_UNIQUE_STATE_OBJECTS:
             return Error::kTooManyStateObjects;
         case D3D11_ERROR_TOO_MANY_UNIQUE_VIEW_OBJECTS:
             return Error::kTooManyViewObjects;
         case DXGI_ERROR_UNSUPPORTED:
             return Error::kUnsupported;
-        case DXGI_ERROR_WAIT_TIMEOUT:
-            return Error::kWaitTimeout;
         case E_FAIL:
         default:
             return fallback;

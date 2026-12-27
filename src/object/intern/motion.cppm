@@ -9,6 +9,7 @@ import :curve;
 import :frame;
 
 namespace blur::object::motion {
+// The six floats must match the column-major layout of float2x3 in blur.hlsl.
 using Float2x3 = std::array<float, 6uz>;
 
 constexpr float kEpsilon = Eigen::NumTraits<float>::dummy_precision();
@@ -48,6 +49,7 @@ class Trajectory {
       private:
         using Translation = curve::Quadratic<2>;
 
+        // Constant translations cancel out in relative coordinates until the first link is retained.
         enum class CollapseMode : uint32_t {
             kRelative = 0u,
             kAbsolute = ~0u,
@@ -71,6 +73,7 @@ class Trajectory {
 
             // NOLINTBEGIN(readability-redundant-inline-specifier)
             [[nodiscard]] inline bool CanCollapse(const CollapseMode mode) const noexcept {
+                // Ignore the sign of zero but preserve even the smallest nonzero coefficients.
                 const uint32_t bits = NonTranslationBits() | (std::to_underlying(mode) & NonIdentityConstantBits());
                 return (bits & 0x7FFF'FFFFu) == 0u;
             }

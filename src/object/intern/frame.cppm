@@ -57,6 +57,14 @@ class Snapshot {
     [[nodiscard]] inline const Camera& camera() const noexcept { return camera_; }
 
     [[nodiscard]] inline bool IsAvailable() const noexcept { return time_ >= 0.0; }
+
+    [[nodiscard]] inline bool IsFinite() const noexcept {
+        const auto finite = [](const Transform& xform) noexcept {
+            return xform.pos.allFinite() && xform.scale.allFinite() && std::isfinite(xform.rot);
+        };
+
+        return std::isfinite(time_) && offset_.pivot.allFinite() && finite(offset_.xform) && finite(camera_.xform);
+    }
     // NOLINTEND(readability-redundant-inline-specifier)
 
     bool operator==(const Snapshot&) const noexcept = default;

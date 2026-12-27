@@ -17,10 +17,10 @@ class ErrorCategory final : public std::error_category {
 
     [[nodiscard]] std::string message(const int condition) const override {
         switch (static_cast<Error>(condition)) {
-            case Error::kGetOutputImageParamFailed:
-                return "failed to get object transform";
             case Error::kNonFiniteValue:
                 return "non-finite value";
+            case Error::kGetTransformFailed:
+                return "failed to get object transform";
         }
 
         return "unknown error";
@@ -48,7 +48,8 @@ constexpr float kEpsilon = Eigen::NumTraits<float>::dummy_precision();
 
     {
         CAMERA_PARAM param{};
-        if (!ctx->get_camera_param(&param, sizeof(param)) || !(param.distance > 0.0f)) {
+        if (!ctx->get_camera_param(&param, sizeof(param)) || !(param.distance > 0.0f) ||
+            !std::isfinite(param.distance) || !std::isfinite(param.angle)) {
             return {.view = frame::Camera::View::kNone};
         }
 
@@ -95,7 +96,7 @@ constexpr float kEpsilon = Eigen::NumTraits<float>::dummy_precision();
     }
 
     proj_origin *= scale;
-    if (!(scale > 0.0f) || !proj_origin.allFinite()) {
+    if (!(scale > 0.0f) || !std::isfinite(scale) || !proj_origin.allFinite() || !proj_x_axis.allFinite()) {
         return {.view = frame::Camera::View::kNone};
     }
 
@@ -114,9 +115,15 @@ constexpr float kEpsilon = Eigen::NumTraits<float>::dummy_precision();
 std::error_code make_error_code(const Error error) noexcept { return {static_cast<int>(error), kErrorCategory}; }
 
 frame::Snapshot Sampler::Capture(const FILTER_PROC_VIDEO* const ctx) noexcept {
-    const auto& param = *ctx->param;
+    if (!std::isfinite(ctx->object->time)) {
+        return {};
+    }
 
-    return frame::Snapshot(std::clamp(ctx->object->time, 0.0, ctx->object->time_total),
+    const auto& param = *ctx->param;
+    const double last_time =
+        std::max(0.0, ctx->object->time_total - (static_cast<double>(ctx->scene->scale) / ctx->scene->rate));
+
+    return frame::Snapshot(std::clamp(ctx->object->time, 0.0, last_time),
                            {
                                .pivot = Eigen::Vector2f(param.cx, param.cy),
                                .xform =

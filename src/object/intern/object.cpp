@@ -16,7 +16,12 @@ namespace blur::object {
 namespace {
 namespace aul = aviutl;
 
-bool Apply(FILTER_PROC_VIDEO* const ctx) {
+bool Apply(FILTER_PROC_VIDEO* const ctx) noexcept try {
+    const bool has_area = ctx->object->width > 0 && ctx->object->height > 0;
+    if (ctx->userdata == nullptr) {
+        return has_area;
+    }
+
     auto& instance = *static_cast<cache::Instance*>(ctx->userdata);
     int required_samples = 0;
     int32_t samples = 0;
@@ -28,7 +33,6 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
         thread_local std::vector<renderer::Float2x3> matrices;
 
         {
-            const bool has_area = ctx->object->width > 0 && ctx->object->height > 0;
             const bool should_blur = has_area && props::shutter::angle >= motion::kEpsilon;
 
             const auto stencil = instance.Update(ctx);
@@ -40,7 +44,8 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
                     if (should_blur) {
                         aul::logger::Warn(L"snapshot unavailable for the current frame; skipping blur");
                     }
-                } else if (ec != make_error_code(cache::Error::kTooFewFrames)) {
+                } else if (ec != make_error_code(cache::Error::kTooFewFrames) &&
+                           ec != make_error_code(cache::Error::kUnknownObjectCount)) {
                     aul::logger::Warn(ec);
                 }
 
@@ -80,18 +85,7 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
                 required_samples = static_cast<int>(std::clamp(std::ceil(sweep.max_path_len) + 1.0f, 2.0f, 65536.0f));
                 samples = std::clamp(limit, 2, required_samples);
 
-                try {
-                    matrices.resize(samples);
-                } catch (const std::bad_alloc&) {
-                    aul::logger::Error(std::make_error_code(std::errc::not_enough_memory));
-                    return false;
-                } catch (const std::length_error&) {
-                    aul::logger::Error(std::make_error_code(std::errc::value_too_large));
-                    return false;
-                } catch (...) {
-                    aul::logger::Error(make_error_code(error::generic::Error::kUnexpectedException));
-                    return false;
-                }
+                matrices.resize(samples);
 
                 if (props::resize) {
                     const auto size = sweep.bounds.sizes().array().ceil();
@@ -109,8 +103,6 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
                         resolution = size;
                         origin = sweep.bounds.min();
                     }
-
-                    Eigen::Map<Eigen::Vector2f>(&ctx->param->cx) -= origin + (resolution - dims) * 0.5f;
                 } else {
                     origin = Eigen::Vector2f::Zero();
                     resolution = dims;
@@ -119,13 +111,6 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
 
             trajectory->Sample(exposure, matrices);
         }
-
-        if (!ctx->copy_image_resource(L"resource:image", nullptr)) {
-            aul::logger::Error(L"failed to copy image 'object' to 'resource:image'");
-            return false;
-        }
-
-        ctx->set_image_data(nullptr, static_cast<int>(resolution.x()), static_cast<int>(resolution.y()));
 
         {
             static constexpr PIXEL_RGBA clear{0, 0, 0, 0};
@@ -156,9 +141,8 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
                 if (map_layer < 0 || map_layer == ctx->object->layer) {
                     ctx->create_image_resource(L"resource:map", &clear, 1, 1);
                 } else if (ctx->get_image_object(map_layer, 0.0) == nullptr) {
-                    aul::logger::Error(std::format(L"no object at layer {}, frame {}", map_layer + 1,
-                                                   ctx->object->frame_s + ctx->object->frame));
-                    return false;
+                    aul::logger::Warn(L"no object on the tint layer; skipping tint");
+                    ctx->create_image_resource(L"resource:map", &clear, 1, 1);
                 } else {
                     const auto src = std::format(L"layer:{}+", map_layer);
                     if (!ctx->copy_image_resource(L"resource:map", src.c_str())) {
@@ -171,22 +155,29 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
             }
         }
 
-        auto* const dst = ctx->get_image_texture2d();
+        int map_w = 0;
+        int map_h = 0;
+        if (!ctx->get_image_resource_size(L"resource:map", &map_w, &map_h) || map_w <= 0 || map_h <= 0) {
+            aul::logger::Error(L"invalid tint map dimensions");
+            return false;
+        }
+
+        if (!ctx->copy_image_resource(L"resource:image", nullptr)) {
+            aul::logger::Error(L"failed to copy image 'object' to 'resource:image'");
+            return false;
+        }
+
         const renderer::Target target{
             .image = ctx->get_image_resource_texture2d(L"resource:image"),
             .map = ctx->get_image_resource_texture2d(L"resource:map"),
             .trajectory = matrices,
         };
-        if (target.image == nullptr || dst == nullptr || target.map == nullptr) {
+        if (target.image == nullptr || target.map == nullptr) {
             aul::logger::Error(L"failed to get 'ID3D11Texture2D' pointers");
-            return false;
+            return true;
         }
 
         const auto param = [&] {
-            int map_w = 0;
-            int map_h = 0;
-            ctx->get_image_resource_size(L"resource:map", &map_w, &map_h);
-
             const float mix = std::clamp(static_cast<float>(props::compositing::mix) * 0.01f, 0.0f, 1.0f) * 2.0f;
             const float falloff = std::clamp(static_cast<float>(props::shutter::falloff::amount) * 0.01f, 0.0f, 1.0f);
             const float edge = std::max(falloff, motion::kEpsilon);
@@ -219,32 +210,86 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
             };
         }();
 
-        if (const auto ec = renderer::Render(
-                dst,
-                [&target, &param](const renderer::Context& ctx) -> std::error_code { return ctx.Draw(target, param); });
-            ec != std::error_code{}) {
-            aul::logger::Error(ec);
-            return false;
+        const auto restore = [&] noexcept {
+            ctx->set_image_data(nullptr, static_cast<int>(dims.x()), static_cast<int>(dims.y()));
+            if (!ctx->copy_image_resource(nullptr, L"resource:image")) {
+                aul::logger::Error(L"failed to restore the original image");
+                return false;
+            }
+
+            return true;
+        };
+
+        ctx->set_image_data(nullptr, static_cast<int>(resolution.x()), static_cast<int>(resolution.y()));
+        auto* const dst = ctx->get_image_texture2d();
+        if (dst == nullptr) {
+            aul::logger::Error(L"failed to get the output texture");
+            return restore();
+        }
+
+        try {
+            thread_local bool is_device_lost = false;
+            const auto ec = renderer::Render(
+                dst, [&target, &param](const renderer::Context& context) { return context.Draw(target, param); });
+            if (ec != std::error_code{}) {
+                using error::direct3d::Error;
+
+                const bool lost = ec == Error::kDeviceRemoved || ec == Error::kDeviceReset || ec == Error::kDeviceHung;
+                if (!lost || !is_device_lost) {
+                    aul::logger::Error(ec);
+                }
+
+                is_device_lost = lost;
+                return restore();
+            }
+
+            is_device_lost = false;
+        } catch (...) {
+            aul::logger::Error(make_error_code(error::generic::Error::kUnexpectedException));
+            return restore();
+        }
+
+        if (props::resize) {
+            Eigen::Map<Eigen::Vector2f>(&ctx->param->cx) -= origin + (resolution - dims) * 0.5f;
         }
     }
 
     if (props::diagnostics) {
-        const auto usage = instance.usage();
-        aul::logger::Info(std::format(
-            L"\n"
-            L"Effect ID       : {}\n"
-            L"Index           : {}\n"
-            L"Required Samples: {}\n"
-            L"Samples         : {}\n"
-            L"Cache metadata  : {} Bytes\n"
-            L"Mapped file     : {} Bytes\n",
-            ctx->object->effect_id, ctx->object->index, required_samples, samples, usage.metadata, usage.mapped));
+        try {
+            const auto usage = instance.usage();
+            aul::logger::Info(std::format(
+                L"\n"
+                L"Effect ID       : {}\n"
+                L"Index           : {}\n"
+                L"Required Samples: {}\n"
+                L"Samples         : {}\n"
+                L"Cache metadata  : {} Bytes\n"
+                L"Mapped file     : {} Bytes\n",
+                ctx->object->effect_id, ctx->object->index, required_samples, samples, usage.metadata, usage.mapped));
+        } catch (...) {
+            aul::logger::Warn(L"failed to format blur diagnostics");
+        }
     }
 
     return true;
+} catch (const std::bad_alloc&) {
+    aul::logger::Error(std::make_error_code(std::errc::not_enough_memory));
+    return false;
+} catch (const std::length_error&) {
+    aul::logger::Error(std::make_error_code(std::errc::value_too_large));
+    return false;
+} catch (...) {
+    aul::logger::Error(make_error_code(error::generic::Error::kUnexpectedException));
+    return false;
 }
 
-void* Init(int64_t /*id*/) { return new cache::Instance{}; }
+void* Init(int64_t /*id*/) noexcept try { return new cache::Instance{}; } catch (const std::bad_alloc&) {
+    aul::logger::Error(std::make_error_code(std::errc::not_enough_memory));
+    return nullptr;
+} catch (...) {
+    aul::logger::Error(make_error_code(error::generic::Error::kUnexpectedException));
+    return nullptr;
+}
 
 void Deinit(int64_t /*id*/, void* const userdata) { delete static_cast<cache::Instance*>(userdata); }
 
