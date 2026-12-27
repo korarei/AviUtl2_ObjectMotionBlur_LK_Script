@@ -140,12 +140,15 @@ std::expected<frame::Stencil, std::error_code> Instance::Update(const FILTER_PRO
 
     const auto frame_idx = static_cast<size_t>(std::clamp(frame, 0, ctx->object->frame_total - 1));
     const size_t curr = std::min(frame_idx, 2uz);
+    const size_t st = frame_idx - curr;
     std::expected<frame::Stencil, std::error_code> result(std::in_place, frame::Stencil::Key{}, curr);
     auto& snapshot = result->frames_[curr];
 
     const bool is_reference = ctx->scene->is_reference_frame();
     if (is_reference) {
-        if (const auto ec = collection_.Read(frame_idx - curr, object_idx, result->frames_); ec != std::error_code{}) {
+        const auto ec =
+            collection_.Access(object_idx, [&](const auto& access) noexcept { access.Read(st, result->frames_); });
+        if (ec != std::error_code{}) {
             return std::unexpected(ec);
         }
     } else {
@@ -163,11 +166,19 @@ std::expected<frame::Stencil, std::error_code> Instance::Update(const FILTER_PRO
         }
 
         snapshot = sync::Sampler::Capture(ctx);
+        const size_t first = curr == 0uz ? 1uz : 0uz;
+        const size_t second = curr == 2uz ? 1uz : 2uz;
         bool has_mismatch = false;
-        if (const auto ec = collection_.Resolve(
-                frame_idx, object_idx, *result,
-                [&](const frame::Snapshot& prev) noexcept { has_mismatch = is_same_frame && prev != snapshot; });
-            ec != std::error_code{}) {
+
+        const auto ec = collection_.Access(object_idx, [&](const auto& access) noexcept {
+            access.Read(st + first, result->frames_[first]);
+            access.Read(st + second, result->frames_[second]);
+
+            auto& slot = access.Slot(frame_idx);
+            has_mismatch = is_same_frame && slot != snapshot;
+            slot.operator=(snapshot);
+        });
+        if (ec != std::error_code{}) {
             collection_ = {};
             return std::unexpected(ec);
         }
@@ -197,6 +208,27 @@ std::expected<frame::Stencil, std::error_code> Instance::Update(const FILTER_PRO
     return result;
 }
 
+void Instance::Collection::Accessor::Read(const size_t frame_idx, frame::Snapshot& dst) const noexcept {
+    if (collection_.IsInitialized(frame_idx)) {
+        dst.operator=(std::span{collection_.frames_[frame_idx], collection_.objects()}[object_idx_]);
+    }
+}
+
+frame::Snapshot& Instance::Collection::Accessor::Slot(const size_t frame_idx) const noexcept {
+    static_assert(std::is_trivially_destructible_v<frame::Snapshot>);
+
+    auto*& snapshots = collection_.frames_[frame_idx];
+    const size_t count = collection_.objects();
+    if (snapshots == nullptr) {
+        const size_t stride = count * sizeof(frame::Snapshot);
+        auto& mapping = collection_.mapping_;
+        const auto bytes = std::span{mapping.data(), mapping.size()}.subspan(frame_idx * stride, stride);
+        snapshots = ::new (static_cast<void*>(bytes.data())) frame::Snapshot[count];
+    }
+
+    return std::span{snapshots, count}[object_idx_];
+}
+
 std::expected<Instance::Collection, std::error_code> Instance::Collection::Create(const Layout& layout) noexcept try {
     Collection result;
     {
@@ -213,6 +245,7 @@ std::expected<Instance::Collection, std::error_code> Instance::Collection::Creat
 
         result.mapping_ = std::move(*file);
     }
+
     result.last_.resize(layout.objects);
     result.frames_.resize(layout.frames, nullptr);
 
@@ -235,39 +268,6 @@ Usage Instance::Collection::usage() const noexcept {
 
 bool Instance::Collection::IsInitialized(const size_t frame_idx) const noexcept {
     return frame_idx < frames() && frames_[frame_idx] != nullptr;
-}
-
-std::error_code Instance::Collection::Read(const size_t frame_idx, const size_t object_idx,
-                                           const std::span<frame::Snapshot> dst) const noexcept {
-    return mapping_.Access([&] noexcept {
-        for (size_t i = 0uz; i < dst.size(); ++i) {
-            Copy(frame_idx + i, object_idx, dst[i]);
-        }
-    });
-}
-
-std::error_code Instance::Collection::Write(const size_t frame_idx, const size_t object_idx,
-                                            const frame::Snapshot& src) noexcept {
-    return mapping_.Access([&] noexcept { Slot(frame_idx, object_idx).operator=(src); });
-}
-
-frame::Snapshot& Instance::Collection::Slot(const size_t frame_idx, const size_t object_idx) noexcept {
-    static_assert(std::is_trivially_destructible_v<frame::Snapshot>);
-
-    auto*& snapshots = frames_[frame_idx];
-    if (snapshots == nullptr) {
-        const size_t stride = objects() * sizeof(frame::Snapshot);
-        const auto bytes = std::span{mapping_.data(), mapping_.size()}.subspan(frame_idx * stride, stride);
-        snapshots = ::new (static_cast<void*>(bytes.data())) frame::Snapshot[objects()];
-    }
-
-    return std::span{snapshots, objects()}[object_idx];
-}
-
-void Instance::Collection::Copy(const size_t frame_idx, const size_t object_idx, frame::Snapshot& dst) const noexcept {
-    if (IsInitialized(frame_idx)) {
-        dst.operator=(std::span{frames_[frame_idx], objects()}[object_idx]);
-    }
 }
 
 std::expected<Instance::Layout, std::error_code> Instance::Validate(const FILTER_PROC_VIDEO* const ctx) noexcept {
@@ -369,7 +369,9 @@ std::error_code Instance::Rebuild(const FILTER_PROC_VIDEO* const ctx) noexcept {
 
         for (size_t object_idx = 0uz; object_idx < collection_.objects(); ++object_idx) {
             std::array<frame::Snapshot, kSnapshotCount> snapshots{};
-            if (const auto ec = collection_.Read(1uz, object_idx, snapshots); ec != std::error_code{}) {
+            const auto ec =
+                collection_.Access(object_idx, [&](const auto& access) noexcept { access.Read(1uz, snapshots); });
+            if (ec != std::error_code{}) {
                 return ec;
             }
 
@@ -429,8 +431,10 @@ std::error_code Instance::Restore(const Layout& layout) noexcept {
                     }
 
                     if (frame_idx < layout.frames && snapshot.IsAvailable()) {
-                        if (const auto ec = collection->Write(frame_idx, object_idx, snapshot);
-                            ec != std::error_code{}) {
+                        const auto ec = collection->Access(object_idx, [&](const auto& access) noexcept {
+                            access.Slot(frame_idx).operator=(snapshot);
+                        });
+                        if (ec != std::error_code{}) {
                             return ec;
                         }
                     }
@@ -449,7 +453,6 @@ std::error_code Instance::Restore(const Layout& layout) noexcept {
     }
 
     collection_ = std::move(restored);
-
     aviutl::logger::Debug(L"restored cache");
 
     return {};

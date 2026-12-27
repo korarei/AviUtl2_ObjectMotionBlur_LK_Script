@@ -54,7 +54,7 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
             dims = Eigen::Vector2i(ctx->object->width, ctx->object->height).cast<float>();
             const auto trajectory = stencil->Dispatch<motion::Trajectory>(
                 [ctx, &dims]<size_t Curr>(auto frames) noexcept -> std::expected<motion::Trajectory, std::error_code> {
-                    const auto sample = sync::Sampler::Pull(frames, ctx);
+                    const auto sample = sync::Sampler::Pull<Curr>(frames, ctx);
                     if (!sample.has_value()) {
                         return std::unexpected(sample.error());
                     }

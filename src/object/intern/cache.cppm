@@ -44,6 +44,37 @@ class Instance {
 
     class Collection {
       public:
+        class Accessor {
+          public:
+            Accessor(const Accessor&) = delete;
+            Accessor& operator=(const Accessor&) = delete;
+
+            Accessor(Accessor&&) = delete;
+            Accessor& operator=(Accessor&&) = delete;
+
+            ~Accessor() noexcept = default;
+
+            void Read(size_t frame_idx, frame::Snapshot& dst) const noexcept;
+
+            template <size_t N>
+            void Read(const size_t frame_idx, std::array<frame::Snapshot, N>& dst) const noexcept {
+                for (size_t i = 0uz; i < N; ++i) {
+                    Read(frame_idx + i, dst[i]);
+                }
+            }
+
+            [[nodiscard]] frame::Snapshot& Slot(size_t frame_idx) const noexcept;
+
+          private:
+            friend class Collection;
+
+            Accessor(Collection& collection, const size_t object_idx) noexcept
+                : collection_(collection), object_idx_(object_idx) {}
+
+            Collection& collection_;
+            size_t object_idx_;
+        };
+
         [[nodiscard]] static std::expected<Collection, std::error_code> Create(const Layout& layout) noexcept;
 
         // NOLINTBEGIN(readability-redundant-inline-specifier)
@@ -57,35 +88,19 @@ class Instance {
         [[nodiscard]] Usage usage() const noexcept;
 
         [[nodiscard]] bool IsInitialized(size_t frame_idx) const noexcept;
-        [[nodiscard]] std::error_code Read(size_t frame_idx, size_t object_idx,
-                                           std::span<frame::Snapshot> dst) const noexcept;
-        [[nodiscard]] std::error_code Write(size_t frame_idx, size_t object_idx, const frame::Snapshot& src) noexcept;
 
         template <typename Fn>
-            requires requires(const Fn& fn, const frame::Snapshot& prev) {
-                { fn(prev) } noexcept -> std::same_as<void>;
+            requires requires(const Fn& fn, const Accessor& access) {
+                { fn(access) } noexcept -> std::same_as<void>;
             }
-        [[nodiscard]] std::error_code Resolve(const size_t frame_idx, const size_t object_idx, frame::Stencil& stencil,
-                                              const Fn& inspect) noexcept {
-            const size_t curr = stencil.curr_;
-            const size_t st = frame_idx - curr;
-            const size_t first = curr == 0uz ? 1uz : 0uz;
-            const size_t second = curr == 2uz ? 1uz : 2uz;
-
+        [[nodiscard]] std::error_code Access(const size_t object_idx, const Fn& fn) noexcept {
             return mapping_.Access([&] noexcept {
-                Copy(st + first, object_idx, stencil.frames_[first]);
-                Copy(st + second, object_idx, stencil.frames_[second]);
-
-                auto& slot = Slot(frame_idx, object_idx);
-                inspect(std::as_const(slot));
-                slot = stencil.frames_[curr];
+                const Accessor access{*this, object_idx};
+                fn(access);
             });
         }
 
       private:
-        [[nodiscard]] frame::Snapshot& Slot(size_t frame_idx, size_t object_idx) noexcept;
-        void Copy(size_t frame_idx, size_t object_idx, frame::Snapshot& dst) const noexcept;
-
         std::vector<std::optional<Identity>> last_;
         std::vector<frame::Snapshot*> frames_;
         mapping::File mapping_;

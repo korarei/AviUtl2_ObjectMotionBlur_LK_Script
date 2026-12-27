@@ -24,8 +24,8 @@ class Sampler {
 
     [[nodiscard]] static frame::Snapshot Capture(const FILTER_PROC_VIDEO* ctx) noexcept;
 
-    template <size_t N>
-        requires container::FixedExtent<N>
+    template <size_t Curr, size_t N>
+        requires container::FixedExtent<N> && (Curr < N)
     [[nodiscard]] static std::expected<frame::Sample<N>, std::error_code> Pull(
         const std::span<const frame::Snapshot, N> snapshots, const FILTER_PROC_VIDEO* const ctx,
         const int layer_limit = 0) noexcept {
@@ -37,6 +37,8 @@ class Sampler {
             const int layer_count = layer_limit == 0 ? target_layer : std::min(layer_limit, target_layer);
 
             const auto pull = [&]<bool CanResolve>(const double fps) noexcept -> std::error_code {
+                bool has_user_view = false;
+
                 for (size_t idx = 0uz; idx < N; ++idx) {
                     const auto& snapshot = snapshots[idx];
                     const double time_offset = snapshot.time() - ctx->object->time;
@@ -68,18 +70,28 @@ class Sampler {
                         };
                     }
 
-                    if (snapshot.camera().view == frame::Camera::View::kCamera) {
-                        const auto& src = snapshot.camera().xform;
-                        if ((src.scale.array() < 0.0f).any()) {
-                            aviutl::logger::Warn(L"negative scale is unsupported; clamping");
-                        }
+                    if (snapshots[Curr].camera().view != frame::Camera::View::kUser) {
+                        switch (snapshot.camera().view) {
+                            case frame::Camera::View::kCamera: {
+                                const auto& src = snapshot.camera().xform;
+                                if ((src.scale.array() < 0.0f).any()) {
+                                    aviutl::logger::Warn(L"negative scale is unsupported; clamping");
+                                }
 
-                        auto& camera = result->camera_;
-                        (camera.has_value() ? *camera : camera.emplace())[idx] = {
-                            .pos = -src.pos,
-                            .scale = src.scale.cwiseMax(kEpsilon).cwiseInverse(),
-                            .rot = -src.rot,
-                        };
+                                auto& camera = result->camera_;
+                                (camera.has_value() ? *camera : camera.emplace())[idx] = {
+                                    .pos = -src.pos,
+                                    .scale = src.scale.cwiseMax(kEpsilon).cwiseInverse(),
+                                    .rot = -src.rot,
+                                };
+                                break;
+                            }
+                            case frame::Camera::View::kUser:
+                                has_user_view = true;
+                                break;
+                            case frame::Camera::View::kNone:
+                                break;
+                        }
                     }
 
                     if constexpr (CanResolve) {
@@ -104,6 +116,10 @@ class Sampler {
                             return ec;
                         }
                     }
+                }
+
+                if (has_user_view) {
+                    aviutl::logger::Warn(L"cached frames include edit view; camera data may be incomplete");
                 }
 
                 return {};
