@@ -1,5 +1,7 @@
 module blur.object;
 
+import std;
+
 import blur.aviutl;
 
 import :props;
@@ -164,56 +166,49 @@ constinit const int& layer_reference = controls::layer_reference::control.value;
 constinit const bool& resize = controls::resize.value;
 constinit const bool& diagnostics = controls::diagnostics.value;
 
-namespace {
-constexpr auto kStorageProps = storage::Store::Props();
-static_assert(kStorageProps.size() == 11uz);
-}  // namespace
+void** Layout() noexcept {
+    static constinit auto items = [] consteval {
+        constexpr auto base = std::to_array<void*>({
+            &controls::shutter::group,
+            &controls::shutter::angle,
+            &controls::shutter::phase,
+            &controls::shutter::falloff::separator,
+            &controls::shutter::falloff::edge::control,
+            &controls::shutter::falloff::amount,
 
-constinit void* layout[] = {
-    &controls::shutter::group,
-    &controls::shutter::angle,
-    &controls::shutter::phase,
-    &controls::shutter::falloff::separator,
-    &controls::shutter::falloff::edge::control,
-    &controls::shutter::falloff::amount,
+            &controls::sampling::group,
+            &controls::sampling::viewport::separator,
+            &controls::sampling::viewport::sample_limit,
+            &controls::sampling::render::separator,
+            &controls::sampling::render::sample_limit,
 
-    &controls::sampling::group,
-    &controls::sampling::viewport::separator,
-    &controls::sampling::viewport::sample_limit,
-    &controls::sampling::render::separator,
-    &controls::sampling::render::sample_limit,
+            &controls::tint::group,
+            &controls::tint::source::control,
+            &controls::tint::image::file,
+            &controls::tint::layer::index,
+            &controls::tint::texture::name,
+            &controls::tint::visibility::image::file,
+            &controls::tint::visibility::layer::index,
+            &controls::tint::visibility::texture::name,
 
-    &controls::tint::group,
-    &controls::tint::source::control,
-    &controls::tint::image::file,
-    &controls::tint::layer::index,
-    &controls::tint::texture::name,
-    &controls::tint::visibility::image::file,
-    &controls::tint::visibility::layer::index,
-    &controls::tint::visibility::texture::name,
+            &controls::compositing::group,
+            &controls::compositing::mix,
+            &controls::compositing::alpha_mode::control,
 
-    &controls::compositing::group,
-    &controls::compositing::mix,
-    &controls::compositing::alpha_mode::control,
+            &controls::additional_options,
+            &controls::extrapolation::control,
+            &controls::layer_reference::control,
+            &controls::resize,
+            &controls::diagnostics,
+        });
+        constexpr auto data = storage::Store::Props();
 
-    &controls::additional_options,
-    &controls::extrapolation::control,
-    &controls::layer_reference::control,
-    &controls::resize,
-    &controls::diagnostics,
+        std::array<void*, base.size() + data.size() + 1uz> result{};
+        std::ranges::copy(data, std::ranges::copy(base, result.begin()).out);
 
-    kStorageProps[0],
-    kStorageProps[1],
-    kStorageProps[2],
-    kStorageProps[3],
-    kStorageProps[4],
-    kStorageProps[5],
-    kStorageProps[6],
-    kStorageProps[7],
-    kStorageProps[8],
-    kStorageProps[9],
-    kStorageProps[10],
+        return result;
+    }();
 
-    nullptr,
-};
+    return items.data();
+}
 }  // namespace blur::object::props

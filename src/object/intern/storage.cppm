@@ -33,7 +33,7 @@ class Store {
         { std::invoke(fn, cursor) } noexcept -> std::same_as<std::error_code>;
     };
 
-    static constexpr size_t kSlotCount = 10uz;
+    static constexpr size_t kSlotCount = 16uz;
     static constexpr size_t kSlotBytes = 16000uz;
     static constexpr size_t kCapacity = kSlotBytes * kSlotCount;
 

@@ -59,7 +59,7 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) noexcept try {
             dims = Eigen::Vector2i(ctx->object->width, ctx->object->height).cast<float>();
             const auto trajectory = stencil->Dispatch<motion::Trajectory>(
                 [ctx, &dims]<size_t Curr>(auto frames) noexcept -> std::expected<motion::Trajectory, std::error_code> {
-                    const auto sample = sync::Sampler::Pull<Curr>(frames, ctx);
+                    const auto sample = sync::Sampler::Pull(frames, Curr, ctx);
                     if (!sample.has_value()) {
                         return std::unexpected(sample.error());
                     }
@@ -293,12 +293,12 @@ void* Init(int64_t /*id*/) noexcept try { return new cache::Instance{}; } catch 
 
 void Deinit(int64_t /*id*/, void* const userdata) { delete static_cast<cache::Instance*>(userdata); }
 
-constinit FILTER_PLUGIN_TABLE desc{
+FILTER_PLUGIN_TABLE desc{
     .flag = FILTER_PLUGIN_TABLE::FLAG_VIDEO | FILTER_PLUGIN_TABLE::FLAG_USERDATA,
     .name = L"ObjectMotionBlur_LK",
     .label = L"ぼかし",
     .information = L"ObjectMotionBlur_LK v" PROJECT_VERSION L" by Korarei",
-    .items = props::layout,
+    .items = props::Layout(),
     .func_proc_video = Apply,
     .func_proc_audio = nullptr,
     .func_create = Init,

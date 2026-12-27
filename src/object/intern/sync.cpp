@@ -1,3 +1,7 @@
+module;
+
+#include <cassert>
+
 module blur.object;
 
 import std;
@@ -140,29 +144,34 @@ frame::Transform Sampler::ReadEmpty(const EFFECT_HANDLE& fx, const double frame,
     frame::Transform result{};
 
     if (double v = 0.0; edit.get_effect_track_value(fx, L"X", frame, &v)) {
-        result.pos.x() = -NumericCast<float>(v);
+        assert(std::abs(v) <= std::numeric_limits<float>::max());
+        result.pos.x() = -static_cast<float>(v);
     } else {
         aviutl::logger::Warn(L"failed to get 'X' from 'グループ制御'; assuming 0");
     }
 
     if (double v = 0.0; edit.get_effect_track_value(fx, L"Y", frame, &v)) {
-        result.pos.y() = -NumericCast<float>(v);
+        assert(std::abs(v) <= std::numeric_limits<float>::max());
+        result.pos.y() = -static_cast<float>(v);
     } else {
         aviutl::logger::Warn(L"failed to get 'Y' from 'グループ制御'; assuming 0");
     }
 
     if (double v = 0.0; edit.get_effect_track_value(fx, L"拡大率", frame, &v)) {
+        assert(std::abs(v) <= std::numeric_limits<float>::max());
+
         if (v < 0.0) {
             aviutl::logger::Warn(L"negative scale is unsupported; clamping");
         }
 
-        result.scale = Eigen::Vector2f::Constant(1.0f / std::max(NumericCast<float>(v) * 0.01f, kEpsilon));
+        result.scale = Eigen::Vector2f::Constant(1.0f / std::max(static_cast<float>(v) * 0.01f, kEpsilon));
     } else {
         aviutl::logger::Warn(L"failed to get '拡大率' from 'グループ制御'; assuming 100");
     }
 
     if (double v = 0.0; edit.get_effect_track_value(fx, L"Z軸回転", frame, &v)) {
-        result.rot = -NumericCast<float>(v) / 360.0f;
+        assert(std::abs(v) <= std::numeric_limits<float>::max());
+        result.rot = -static_cast<float>(v) / 360.0f;
     } else {
         aviutl::logger::Warn(L"failed to get 'Z軸回転' from 'グループ制御'; assuming 0");
     }

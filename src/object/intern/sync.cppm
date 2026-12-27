@@ -1,3 +1,7 @@
+module;
+
+#include <cassert>
+
 module blur.object:sync;
 
 import std.compat;
@@ -24,11 +28,13 @@ class Sampler {
 
     [[nodiscard]] static frame::Snapshot Capture(const FILTER_PROC_VIDEO* ctx) noexcept;
 
-    template <size_t Curr, size_t N>
-        requires container::FixedExtent<N> && (Curr < N)
+    template <size_t N>
+        requires container::FixedExtent<N>
     [[nodiscard]] static std::expected<frame::Sample<N>, std::error_code> Pull(
-        const std::span<const frame::Snapshot, N> snapshots, const FILTER_PROC_VIDEO* const ctx,
+        const std::span<const frame::Snapshot, N> snapshots, const size_t curr, const FILTER_PROC_VIDEO* const ctx,
         const int layer_limit = 0) noexcept {
+        assert(curr < N);
+
         using Sample = frame::Sample<N>;
 
         std::expected<Sample, std::error_code> result(std::in_place, typename Sample::Key{});
@@ -37,6 +43,7 @@ class Sampler {
             const int layer_count = layer_limit == 0 ? target_layer : std::min(layer_limit, target_layer);
 
             const auto pull = [&]<bool CanResolve>(const double fps) noexcept -> std::error_code {
+                const bool is_user_view = snapshots[curr].camera().view == frame::Camera::View::kUser;
                 bool has_user_view = false;
 
                 for (size_t idx = 0uz; idx < N; ++idx) {
@@ -73,7 +80,7 @@ class Sampler {
                         };
                     }
 
-                    if (snapshots[Curr].camera().view != frame::Camera::View::kUser) {
+                    if (!is_user_view) {
                         switch (snapshot.camera().view) {
                             case frame::Camera::View::kCamera: {
                                 const auto& src = snapshot.camera().xform;
@@ -160,28 +167,6 @@ class Sampler {
 
     [[nodiscard]] static frame::Transform ReadEmpty(const EFFECT_HANDLE& fx, double frame,
                                                     const EDIT_SECTION& edit) noexcept;
-
-    template <typename T>
-        requires std::same_as<T, float> || std::same_as<T, int>
-    [[nodiscard]] static T NumericCast(const double val) noexcept {
-#ifndef NDEBUG
-        if constexpr (std::same_as<T, int>) {
-            if (val > std::numeric_limits<T>::lowest() - 1.0 && val < std::numeric_limits<T>::max() + 1.0) {
-                return static_cast<T>(val);
-            }
-        } else {
-            static_assert(std::same_as<T, float>);
-            if (val >= std::numeric_limits<T>::lowest() && val <= std::numeric_limits<T>::max()) {
-                return static_cast<T>(val);
-            }
-        }
-
-        aviutl::logger::Error(L"value out of range in 'NumericCast'; assuming 0");
-        return T{};
-#else
-        return static_cast<T>(val);
-#endif
-    }
 
     template <typename Fn>
         requires requires(const Fn& fn, size_t depth, frame::Transform val) {

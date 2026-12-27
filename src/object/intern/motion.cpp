@@ -1,3 +1,7 @@
+module;
+
+#include <cassert>
+
 module blur.object;
 
 import std.compat;
@@ -126,6 +130,8 @@ Eigen::AffineCompact2f Trajectory::Chain::ToCurr(const std::span<const Link, Ext
 }
 
 Sweep Trajectory::Measure(const Exposure exposure, const int samples) const noexcept {
+    assert(samples > 0);
+
     using Corners = Eigen::Array<float, 2, 4, Eigen::RowMajor>;
 
     if (chain_.IsTranslationOnly()) {
@@ -178,6 +184,7 @@ Sweep Trajectory::Measure(const Exposure exposure, const int samples) const noex
 
 void Trajectory::Sample(const Exposure exposure, const std::span<Float2x3> output) const noexcept {
     static_assert(Eigen::AffineCompact2f::MatrixType::IsRowMajor == 0);
+    assert(!output.empty());
 
     const float step = exposure.span / static_cast<float>(output.size());
     const float st = exposure.st + (0.5f * step);

@@ -42,5 +42,5 @@ extern const int& layer_reference;
 extern const bool& resize;
 extern const bool& diagnostics;
 
-extern void* layout[];
+[[nodiscard]] void** Layout() noexcept;
 }  // namespace blur::object::props

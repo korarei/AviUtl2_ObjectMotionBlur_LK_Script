@@ -1,3 +1,7 @@
+module;
+
+#include <cassert>
+
 module blur.object;
 
 import std.compat;
@@ -234,6 +238,8 @@ std::expected<frame::Stencil, std::error_code> Instance::Update(const FILTER_PRO
 }
 
 void Instance::Collection::Accessor::Read(const size_t frame_idx, frame::Snapshot& dst) const noexcept {
+    assert(object_idx_ < collection_.objects());
+
     if (collection_.IsInitialized(frame_idx)) {
         dst.operator=(std::span{collection_.frames_[frame_idx], collection_.objects()}[object_idx_]);
     }
@@ -241,6 +247,8 @@ void Instance::Collection::Accessor::Read(const size_t frame_idx, frame::Snapsho
 
 frame::Snapshot& Instance::Collection::Accessor::Slot(const size_t frame_idx) const noexcept {
     static_assert(std::is_trivially_destructible_v<frame::Snapshot>);
+    assert(frame_idx < collection_.frames());
+    assert(object_idx_ < collection_.objects());
 
     auto*& snapshots = collection_.frames_[frame_idx];
     const size_t count = collection_.objects();
@@ -294,7 +302,10 @@ bool Instance::Collection::IsInitialized(const size_t frame_idx) const noexcept 
     return frame_idx < frames() && frames_[frame_idx] != nullptr;
 }
 
-void Instance::Collection::Invalidate(const size_t frame_idx) noexcept { frames_[frame_idx] = nullptr; }
+void Instance::Collection::Invalidate(const size_t frame_idx) noexcept {
+    assert(frame_idx < frames());
+    frames_[frame_idx] = nullptr;
+}
 
 std::expected<Instance::Layout, std::error_code> Instance::Validate(const int frame, const bool is_reference,
                                                                     const FILTER_PROC_VIDEO* const ctx) noexcept {
@@ -472,20 +483,22 @@ std::error_code Instance::Init(const Layout& layout, const bool is_reference,
 }
 
 std::error_code Instance::Rebuild(const FILTER_PROC_VIDEO* const ctx) noexcept {
-    static const auto bytes =
-        storage::Writer::Encode<kObjectBytes>([](storage::Writer& dst) noexcept -> std::error_code {
-            const frame::Snapshot empty{};
-            for (size_t i = 0uz; i < kSnapshotCount; ++i) {
-                if (!WriteSnapshot(dst, empty)) {
-                    return storage::Error::kWriteFailed;
+    static const auto bytes = [] noexcept {
+        const auto encoded =
+            storage::Writer::Encode<kObjectBytes>([](storage::Writer& dst) noexcept -> std::error_code {
+                const frame::Snapshot empty{};
+                for (size_t i = 0uz; i < kSnapshotCount; ++i) {
+                    if (!WriteSnapshot(dst, empty)) {
+                        return storage::Error::kWriteFailed;
+                    }
                 }
-            }
 
-            return {};
-        });
-    if (!bytes.has_value()) {
-        return bytes.error();
-    }
+                return {};
+            });
+        assert(encoded.has_value());
+
+        return *encoded;
+    }();
 
     const auto fill = [this](storage::Writer& dst) noexcept -> std::error_code {
         if (!TransferLE(dst, static_cast<uint32_t>(collection_.frames()))) {
@@ -494,7 +507,7 @@ std::error_code Instance::Rebuild(const FILTER_PROC_VIDEO* const ctx) noexcept {
 
         if (!collection_.IsInitialized(1uz) && !collection_.IsInitialized(2uz)) {
             for (size_t object_idx = 0uz; object_idx < collection_.objects(); ++object_idx) {
-                if (!dst.Transfer(std::span{*bytes})) {
+                if (!dst.Transfer(std::span{bytes})) {
                     return storage::Error::kWriteFailed;
                 }
             }

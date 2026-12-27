@@ -111,16 +111,25 @@ std::expected<size_t, std::error_code> Store::ComputeSize() noexcept {
 
 FILTER_ITEM_DATA<Store::Revision> Store::revision_(L"Internal::Revision");
 
-std::array<FILTER_ITEM_DATA<void>, Store::kSlotCount> Store::slots_ = std::to_array<FILTER_ITEM_DATA<void>>({
-    {L"Internal::PersistentData[0]"},
-    {L"Internal::PersistentData[1]"},
-    {L"Internal::PersistentData[2]"},
-    {L"Internal::PersistentData[3]"},
-    {L"Internal::PersistentData[4]"},
-    {L"Internal::PersistentData[5]"},
-    {L"Internal::PersistentData[6]"},
-    {L"Internal::PersistentData[7]"},
-    {L"Internal::PersistentData[8]"},
-    {L"Internal::PersistentData[9]"},
-});
+std::array<FILTER_ITEM_DATA<void>, Store::kSlotCount> Store::slots_ = []<size_t... Is>(std::index_sequence<Is...>) {
+    static constexpr auto names = [] consteval {
+        constexpr std::wstring_view prefix = L"Internal::PersistentData[";
+        constexpr size_t max_digits = std::numeric_limits<size_t>::digits10 + 1uz;
+
+        std::array<std::array<wchar_t, prefix.size() + max_digits + 2uz>, sizeof...(Is)> result{};
+        for (size_t i = 0uz; i < sizeof...(Is); ++i) {
+            std::array<char, max_digits> num{};
+            const auto* const ptr = std::to_chars(num.data(), std::to_address(num.end()), i).ptr;
+
+            const auto dst = std::ranges::copy(prefix, result[i].begin()).out;
+            *std::ranges::copy(num.data(), ptr, dst).out = L']';
+        }
+
+        return result;
+    }();
+
+    return std::array<FILTER_ITEM_DATA<void>, sizeof...(Is)>{
+        FILTER_ITEM_DATA<void>(names[Is].data())...,
+    };
+}(std::make_index_sequence<Store::kSlotCount>{});
 }  // namespace blur::object::storage

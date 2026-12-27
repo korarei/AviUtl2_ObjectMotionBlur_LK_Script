@@ -1,3 +1,7 @@
+module;
+
+#include <cassert>
+
 module blur.object:frame;
 
 import std.compat;
@@ -99,7 +103,7 @@ class Stencil {
 
   public:
     // NOLINTBEGIN(readability-redundant-inline-specifier)
-    explicit inline Stencil(Key /*key*/, const size_t curr) noexcept : curr_(curr) {}
+    explicit inline Stencil(Key /*key*/, const size_t curr) noexcept : curr_(curr) { assert(curr < frames_.size()); }
 
     [[nodiscard]] inline size_t size() const noexcept { return size_; }
     // NOLINTEND(readability-redundant-inline-specifier)
@@ -107,36 +111,30 @@ class Stencil {
     template <typename T, typename Fn>
         requires kIsHandler<Fn, T>
     [[nodiscard]] std::expected<T, std::error_code> Dispatch(const Fn& fn) const noexcept {
-        switch (size()) {
-            case 2uz: {
-                const std::span<const Snapshot, 2uz> frames{std::span{frames_}.subspan(st_, size())};
+        assert(size_ >= 2uz && size_ <= 3uz);
+        assert(curr_ < size_);
+        assert(st_ + size_ <= frames_.size());
 
-                if (curr_ == 0uz) {
-                    return fn.template operator()<0uz>(frames);
-                }
+        if (size_ == 2uz) {
+            const std::span<const Snapshot, 2uz> frames{std::span{frames_}.subspan(st_, 2uz)};
 
-                return fn.template operator()<1uz>(frames);
+            if (curr_ == 0uz) {
+                return fn.template operator()<0uz>(frames);
             }
-            case 3uz: {
-                const std::span<const Snapshot, 3uz> frames{frames_};
 
-                switch (curr_) {
-                    case 0uz:
-                        return fn.template operator()<0uz>(frames);
-                    case 1uz:
-                        return fn.template operator()<1uz>(frames);
-                    case 2uz:
-                        return fn.template operator()<2uz>(frames);
-                    default:
-                        break;
-                }
-                break;
-            }
-            default:
-                break;
+            return fn.template operator()<1uz>(frames);
         }
 
-        return std::unexpected(std::make_error_code(std::errc::invalid_argument));
+        const std::span<const Snapshot, 3uz> frames{frames_};
+
+        switch (curr_) {
+            case 0uz:
+                return fn.template operator()<0uz>(frames);
+            case 1uz:
+                return fn.template operator()<1uz>(frames);
+            default:
+                return fn.template operator()<2uz>(frames);
+        }
     }
 
   private:
@@ -232,6 +230,9 @@ class Sample {
     friend class sync::Sampler;
 
     [[nodiscard]] std::error_code StoreEmpty(const size_t depth, const size_t idx, const Transform& val) noexcept {
+        assert(depth <= empties_.size());
+        assert(idx < N);
+
         if (depth == empties_.size()) {
             if (const auto result = empties_.EmplaceBack(); !result.has_value()) {
                 return result.error();
