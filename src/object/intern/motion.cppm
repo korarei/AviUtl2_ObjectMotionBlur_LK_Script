@@ -7,11 +7,9 @@ import blur.eigen;
 
 import :curve;
 import :frame;
+import :types;
 
 namespace blur::object::motion {
-// The six floats must match the column-major layout of float2x3 in blur.hlsl.
-using Float2x3 = std::array<float, 6uz>;
-
 constexpr float kEpsilon = Eigen::NumTraits<float>::dummy_precision();
 
 struct Exposure {
@@ -27,18 +25,18 @@ struct Sweep {
 class Trajectory {
   public:
     template <size_t Curr, size_t N>
-        requires(N >= 2uz && N <= 3uz && Curr < N)
+        requires(N >= 2 && N <= 3 && Curr < N)
     [[nodiscard]] static std::expected<Trajectory, std::error_code> Build(const frame::Sample<N>& sample,
                                                                           const Eigen::Vector2f& dims,
                                                                           const float smoothness) noexcept {
         const curve::Fitter<Curr, N> fitter{smoothness};
-        Trajectory trajectory{dims, fitter.Fit(sample.pivot())};
+        Trajectory traj{dims, fitter.Fit(sample.pivot())};
 
-        if (const auto ec = trajectory.chain_.Fit(fitter, sample); ec != std::error_code{}) {
+        if (const auto ec = traj.chain_.Fit(fitter, sample); ec != std::error_code{}) {
             return std::unexpected(ec);
         }
 
-        return trajectory;
+        return traj;
     }
 
     [[nodiscard]] Sweep Measure(Exposure exposure, int samples) const noexcept;
@@ -51,7 +49,7 @@ class Trajectory {
 
         // Constant translations cancel out in relative coordinates until the first link is retained.
         enum class CollapseMode : uint32_t {
-            kRelative = 0u,
+            kRelative = 0,
             kAbsolute = ~0u,
         };
 
@@ -75,7 +73,7 @@ class Trajectory {
             [[nodiscard]] inline bool CanCollapse(const CollapseMode mode) const noexcept {
                 // Ignore the sign of zero but preserve even the smallest nonzero coefficients.
                 const uint32_t bits = NonTranslationBits() | (std::to_underlying(mode) & NonIdentityConstantBits());
-                return (bits & 0x7FFF'FFFFu) == 0u;
+                return (bits & 0x7FFF'FFFFu) == 0;
             }
 
             [[nodiscard]] inline uint32_t RotationBits() const noexcept {
@@ -115,7 +113,7 @@ class Trajectory {
 
         template <typename Fn, typename T, bool HasRotation>
         static constexpr bool kIsDispatchCase = requires(const Fn& fn, const std::span<const Link> links) {
-            { fn.template operator()<HasRotation>(links.first<1uz>()) } noexcept -> std::same_as<T>;
+            { fn.template operator()<HasRotation>(links.first<1>()) } noexcept -> std::same_as<T>;
             { fn.template operator()<HasRotation>(links) } noexcept -> std::same_as<T>;
         };
 
@@ -142,7 +140,7 @@ class Trajectory {
             auto& to_target = to_base_;
             {
                 auto mode = CollapseMode::kRelative;
-                uint32_t rot_bits = 0u;
+                uint32_t rot_bits = 0;
                 Translation::Coeffs carry = Translation::Coeffs::Zero();
                 std::error_code ec{};
 
@@ -177,7 +175,7 @@ class Trajectory {
                 }
 
                 translation_.coeffs() += carry;
-                has_rotation_ = (rot_bits & 0x7FFF'FFFFu) != 0u;
+                has_rotation_ = (rot_bits & 0x7FFF'FFFFu) != 0;
             }
 
             if (!IsTranslationOnly()) {
@@ -194,8 +192,8 @@ class Trajectory {
             const std::span<const Link> links{links_.data(), links_.size()};
 
             const auto invoke = [&]<bool HasRotation> noexcept -> T {
-                if (links.size() == 1uz) {
-                    return fn.template operator()<HasRotation>(links.first<1uz>());
+                if (links.size() == 1) {
+                    return fn.template operator()<HasRotation>(links.first<1>());
                 }
 
                 return fn.template operator()<HasRotation>(links);
@@ -215,7 +213,7 @@ class Trajectory {
         [[nodiscard]] Eigen::AffineCompact2f ToCurr(std::span<const Link, Extent> links, float t) const noexcept;
 
       private:
-        container::small::Vector<Link, 7uz> links_;
+        container::small::Vector<Link, 7> links_;
         Eigen::AffineCompact2f to_base_ = Eigen::AffineCompact2f::Identity();
         Translation translation_;
         bool has_rotation_ = false;

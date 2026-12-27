@@ -11,6 +11,7 @@ import blur.math;
 
 import :curve;
 import :motion;
+import :types;
 
 namespace blur::object::motion {
 namespace {
@@ -110,7 +111,7 @@ Eigen::AffineCompact2f Trajectory::Chain::FromCurr(const std::span<const Link, E
         }
     };
 
-    if constexpr (Extent == 1uz) {
+    if constexpr (Extent == 1) {
         apply(*links.data());
     } else {
         for (const auto& link : links) {
@@ -165,7 +166,7 @@ Sweep Trajectory::Measure(const Exposure exposure, const int samples) const noex
             lower = points;
             upper = points;
 
-            for (size_t i = 1uz; i <= count; ++i) {
+            for (size_t i = 1; i <= count; ++i) {
                 const Corners next = corners(exposure.st + (step * static_cast<float>(i)));
                 lower = lower.min(next);
                 upper = upper.max(next);
@@ -192,7 +193,7 @@ void Trajectory::Sample(const Exposure exposure, const std::span<Float2x3> outpu
     if (chain_.IsTranslationOnly()) {
         const auto& translation = chain_.translation();
 
-        for (size_t i = 0uz; i < output.size(); ++i) {
+        for (size_t i = 0; i < output.size(); ++i) {
             const auto delta = translation.Evaluate<false>(st + (static_cast<float>(i) * step));
             output[i] = {1.0f, 0.0f, 0.0f, 1.0f, delta.x(), delta.y()};
         }
@@ -201,7 +202,7 @@ void Trajectory::Sample(const Exposure exposure, const std::span<Float2x3> outpu
     }
 
     chain_.Dispatch<void>([&]<bool HasRotation>(const auto links) noexcept {
-        for (size_t i = 0uz; i < output.size(); ++i) {
+        for (size_t i = 0; i < output.size(); ++i) {
             const auto node = chain_.FromCurr<HasRotation>(links, st + (static_cast<float>(i) * step));
             std::ranges::copy_n(node.data(), node.matrix().size(), output[i].begin());
         }

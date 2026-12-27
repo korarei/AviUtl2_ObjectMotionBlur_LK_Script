@@ -50,32 +50,28 @@ class Logger {
         Write(member, msg.c_str());
     }
 
-    void Write(LogFn LOG_HANDLE::* const member, const string::utf8::View msg) const noexcept {
-        try {
-            if (const auto u16 = string::ToUtf16(msg); u16.has_value()) {
-                Write(member, *u16);
-            } else {
-                Write(member, L"unable to log message: failed to convert 'utf-8' to 'utf-16 le'");
-            }
-        } catch (...) {
-            Write(member, L"unable to log message: unexpected exception");
+    void Write(LogFn LOG_HANDLE::* const member, const string::utf8::View msg) const noexcept try {
+        if (const auto u16 = string::ToUtf16(msg); u16.has_value()) {
+            Write(member, *u16);
+        } else {
+            Write(member, L"unable to log message: failed to convert 'utf-8' to 'utf-16 le'");
         }
+    } catch (...) {
+        Write(member, L"unable to log message: unexpected exception");
     }
 
-    void Write(LogFn LOG_HANDLE::* const member, const std::error_code& ec) const noexcept {
-        try {
-            if (const auto u16 = string::acp::ToUtf16(
-                    ec.value() < 0 ? std::format("{} (0x{:08X}): {}", ec.category().name(),
-                                                 static_cast<uint32_t>(ec.value()), ec.message())
-                                   : std::format("{} ({}): {}", ec.category().name(), ec.value(), ec.message()));
-                u16.has_value()) {
-                Write(member, *u16);
-            } else {
-                Write(member, L"unable to log error_code: failed to convert 'acp' to 'utf-16 le'");
-            }
-        } catch (...) {
-            Write(member, L"unable to log error_code: unexpected exception");
+    void Write(LogFn LOG_HANDLE::* const member, const std::error_code& ec) const noexcept try {
+        if (const auto u16 = string::acp::ToUtf16(
+                ec.value() < 0 ? std::format("{} (0x{:08X}): {}", ec.category().name(),
+                                             static_cast<uint32_t>(ec.value()), ec.message())
+                               : std::format("{} ({}): {}", ec.category().name(), ec.value(), ec.message()));
+            u16.has_value()) {
+            Write(member, *u16);
+        } else {
+            Write(member, L"unable to log error_code: failed to convert 'acp' to 'utf-16 le'");
         }
+    } catch (...) {
+        Write(member, L"unable to log error_code: unexpected exception");
     }
 
   private:

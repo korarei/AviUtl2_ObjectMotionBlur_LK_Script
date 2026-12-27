@@ -17,33 +17,33 @@ import blur.object;
 #endif
 
 #ifndef AVIUTL2_VERSION
-#define AVIUTL2_VERSION 2000100u
+#define AVIUTL2_VERSION 2000100
 #endif
 
 static_assert(std::numeric_limits<unsigned char>::digits == 8);
 static_assert(std::endian::native == std::endian::little);
 
-static_assert(sizeof(bool) == 1uz);
+static_assert(sizeof(bool) == 1);
 static_assert(std::same_as<signed char, int8_t> && std::same_as<unsigned char, uint8_t>);
-static_assert(sizeof(wchar_t) == 2uz && std::unsigned_integral<wchar_t>);
+static_assert(sizeof(wchar_t) == 2 && std::unsigned_integral<wchar_t>);
 
 // NOLINTBEGIN(google-runtime-int)
 static_assert(std::same_as<short, int16_t> && std::same_as<unsigned short, uint16_t>);
 static_assert(std::same_as<int, int32_t> && std::same_as<unsigned int, uint32_t>);
-static_assert(sizeof(long) == 4uz && sizeof(unsigned long) == 4uz);
+static_assert(sizeof(long) == 4 && sizeof(unsigned long) == 4);
 static_assert(std::same_as<long long, int64_t> && std::same_as<unsigned long long, uint64_t>);
 // NOLINTEND(google-runtime-int)
 
-static_assert(std::numeric_limits<float>::is_iec559 && sizeof(float) == 4uz);
-static_assert(std::numeric_limits<double>::is_iec559 && sizeof(double) == 8uz);
+static_assert(std::numeric_limits<float>::is_iec559 && sizeof(float) == 4);
+static_assert(std::numeric_limits<double>::is_iec559 && sizeof(double) == 8);
 
-static_assert(sizeof(void*) == 4uz || sizeof(void*) == 8uz);
+static_assert(sizeof(void*) == 4 || sizeof(void*) == 8);
 static_assert(sizeof(size_t) == sizeof(void*) && sizeof(ptrdiff_t) == sizeof(void*));
 static_assert(sizeof(uintptr_t) == sizeof(void*) && sizeof(intptr_t) == sizeof(void*));
 
-static_assert(sizeof(DWORD) == 4uz && std::unsigned_integral<DWORD>);
+static_assert(sizeof(DWORD) == 4 && std::unsigned_integral<DWORD>);
 static_assert(std::same_as<UINT, uint32_t>);
-static_assert(sizeof(HRESULT) == 4uz && std::signed_integral<HRESULT>);
+static_assert(sizeof(HRESULT) == 4 && std::signed_integral<HRESULT>);
 static_assert(std::same_as<WCHAR, wchar_t>);
 static_assert(sizeof(ULONG_PTR) == sizeof(uintptr_t) && std::unsigned_integral<ULONG_PTR>);
 static_assert(sizeof(SIZE_T) == sizeof(size_t) && std::unsigned_integral<SIZE_T>);

@@ -11,7 +11,7 @@ import blur.error;
 namespace blur::string {
 namespace {
 [[nodiscard]] std::expected<utf16::String, std::error_code> Convert(const UINT code_page,
-                                                                    const std::string_view str) noexcept try {
+                                                                    const std::string_view str) noexcept {
     if (str.empty()) {
         return {};
     }
@@ -29,29 +29,34 @@ namespace {
 
     utf16::String result;
     DWORD error = ERROR_SUCCESS;
-    result.resize_and_overwrite(size_out, [&](wchar_t* const dst, const std::size_t size) noexcept {
-        const int len = MultiByteToWideChar(code_page, MB_ERR_INVALID_CHARS, src, size_in, dst, static_cast<int>(size));
-        if (len == 0) {
-            error = GetLastError();
-        }
 
-        return len;
-    });
+    try {
+        result.resize_and_overwrite(size_out, [&](wchar_t* const dst, const std::size_t size) noexcept {
+            const int len =
+                MultiByteToWideChar(code_page, MB_ERR_INVALID_CHARS, src, size_in, dst, static_cast<int>(size));
+            if (len == 0) {
+                error = GetLastError();
+            }
+
+            return len;
+        });
+    } catch (const std::bad_alloc&) {
+        return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
+    } catch (const std::length_error&) {
+        return std::unexpected(std::make_error_code(std::errc::value_too_large));
+    } catch (...) {
+        return std::unexpected(make_error_code(error::generic::Error::kUnexpectedException));
+    }
+
     if (result.empty()) {
         return std::unexpected(std::error_code{static_cast<int>(error), std::system_category()});
     }
 
     return result;
-} catch (const std::bad_alloc&) {
-    return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
-} catch (const std::length_error&) {
-    return std::unexpected(std::make_error_code(std::errc::value_too_large));
-} catch (...) {
-    return std::unexpected(make_error_code(error::generic::Error::kUnexpectedException));
 }
 
-[[nodiscard]] std::expected<std::string, std::error_code> Convert(const UINT code_page, const utf16::View str) noexcept
-    try {
+[[nodiscard]] std::expected<std::string, std::error_code> Convert(const UINT code_page,
+                                                                  const utf16::View str) noexcept {
     if (str.empty()) {
         return {};
     }
@@ -70,26 +75,30 @@ namespace {
 
     std::string result;
     DWORD error = ERROR_SUCCESS;
-    result.resize_and_overwrite(size_out, [&](char* const dst, const std::size_t size) noexcept {
-        const int len =
-            WideCharToMultiByte(code_page, flags, src, size_in, dst, static_cast<int>(size), nullptr, nullptr);
-        if (len == 0) {
-            error = GetLastError();
-        }
 
-        return len;
-    });
+    try {
+        result.resize_and_overwrite(size_out, [&](char* const dst, const std::size_t size) noexcept {
+            const int len =
+                WideCharToMultiByte(code_page, flags, src, size_in, dst, static_cast<int>(size), nullptr, nullptr);
+            if (len == 0) {
+                error = GetLastError();
+            }
+
+            return len;
+        });
+    } catch (const std::bad_alloc&) {
+        return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
+    } catch (const std::length_error&) {
+        return std::unexpected(std::make_error_code(std::errc::value_too_large));
+    } catch (...) {
+        return std::unexpected(make_error_code(error::generic::Error::kUnexpectedException));
+    }
+
     if (result.empty()) {
         return std::unexpected(std::error_code{static_cast<int>(error), std::system_category()});
     }
 
     return result;
-} catch (const std::bad_alloc&) {
-    return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
-} catch (const std::length_error&) {
-    return std::unexpected(std::make_error_code(std::errc::value_too_large));
-} catch (...) {
-    return std::unexpected(make_error_code(error::generic::Error::kUnexpectedException));
 }
 }  // namespace
 

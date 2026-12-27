@@ -6,7 +6,7 @@ import blur.aviutl;
 
 namespace blur::object::storage {
 enum class Error : uint8_t {
-    kUnavailable = 1u,
+    kUnavailable = 1,
     kNoData,
     kCapacityExceeded,
     kRevisionUnavailable,
@@ -33,20 +33,20 @@ class Store {
         { std::invoke(fn, cursor) } noexcept -> std::same_as<std::error_code>;
     };
 
-    static constexpr size_t kSlotCount = 16uz;
-    static constexpr size_t kSlotBytes = 16000uz;
+    static constexpr size_t kSlotCount = 16;
+    static constexpr size_t kSlotBytes = 16000;
     static constexpr size_t kCapacity = kSlotBytes * kSlotCount;
 
   public:
     using Reader = Cursor<const std::byte>;
     using Writer = Cursor<std::byte>;
 
-    [[nodiscard]] static constexpr std::array<void*, kSlotCount + 1uz> Props() noexcept {
-        std::array<void*, kSlotCount + 1uz> props{};
+    [[nodiscard]] static constexpr std::array<void*, kSlotCount + 1> Props() noexcept {
+        std::array<void*, kSlotCount + 1> props{};
         props[0] = &revision_;
 
-        for (size_t i = 0uz; i < kSlotCount; ++i) {
-            props[i + 1uz] = &slots_[i];
+        for (size_t i = 0; i < kSlotCount; ++i) {
+            props[i + 1] = &slots_[i];
         }
 
         return props;
@@ -60,7 +60,7 @@ class Store {
 
     template <size_t Bytes, typename Fn>
     [[nodiscard]] std::error_code Write(size_t offset, const FILTER_PROC_VIDEO* ctx, const Fn& encode) noexcept
-        requires(Bytes > 0uz && Bytes <= kCapacity) && kIsProcessor<Fn, Writer>;
+        requires(Bytes > 0 && Bytes <= kCapacity) && kIsProcessor<Fn, Writer>;
 
     template <typename Fn>
     [[nodiscard]] std::error_code Restore(size_t expected, const Fn& decode) noexcept
@@ -68,13 +68,13 @@ class Store {
 
   private:
     struct Revision {
-        static constexpr uint64_t kInvalid = 0u;
+        static constexpr uint64_t kInvalid = 0;
 
-        uint64_t val = 3u;
+        uint64_t val = 3;
     };
 
     enum class State : uint8_t {
-        kDisabled = 0u,
+        kDisabled = 0,
         kEnabled,
     };
 
@@ -100,7 +100,7 @@ class Store::Cursor {
     Cursor& operator=(Cursor&&) noexcept = delete;
 
     template <size_t Bytes, typename Fn>
-        requires(Bytes > 0uz && Bytes <= kCapacity) && std::same_as<Byte, std::byte> && kIsProcessor<Fn, Cursor>
+        requires(Bytes > 0 && Bytes <= kCapacity) && std::same_as<Byte, std::byte> && kIsProcessor<Fn, Cursor>
     [[nodiscard]] static std::expected<std::array<std::byte, Bytes>, std::error_code> Encode(
         const Fn& encode) noexcept {
         std::array<std::byte, Bytes> buf{};
@@ -137,7 +137,7 @@ class Store::Cursor {
         }
 
         while (!rest.empty()) {
-            if (idx_ + 1uz >= slots_.size()) {
+            if (idx_ + 1 >= slots_.size()) {
                 return false;
             }
 
@@ -158,7 +158,7 @@ class Store::Cursor {
   private:
     friend class Store;
 
-    explicit Cursor(const std::span<Byte> bytes) noexcept : idx_(0uz), bytes_(bytes) {}
+    explicit Cursor(const std::span<Byte> bytes) noexcept : idx_(0), bytes_(bytes) {}
 
     explicit Cursor(const size_t offset) noexcept : idx_(offset / kSlotBytes), bytes_(Load(idx_)) {
         const size_t pos = offset % kSlotBytes;
@@ -187,7 +187,7 @@ class Store::Cursor {
             return false;
         }
 
-        for (size_t slot = idx_ + 1uz, remaining = size - bytes_.size(); remaining != 0uz; ++slot) {
+        for (size_t slot = idx_ + 1, remaining = size - bytes_.size(); remaining != 0; ++slot) {
             const size_t chunk = std::min(remaining, kSlotBytes);
             if (Load(slot).size() < chunk) {
                 return false;
@@ -208,7 +208,7 @@ class Store::Cursor {
             return ec;
         }
 
-        return remaining_ == 0uz ? std::error_code{} : make_error_code(Error::kInvalidData);
+        return remaining_ == 0 ? std::error_code{} : make_error_code(Error::kInvalidData);
     }
 
     [[nodiscard]] static std::span<Byte> Load(const size_t idx) noexcept {
@@ -222,14 +222,14 @@ class Store::Cursor {
 
     size_t idx_;
     std::span<Byte> bytes_;
-    size_t remaining_ = 0uz;
+    size_t remaining_ = 0;
 };
 
 template <typename Fn>
 std::error_code Store::Rebuild(const size_t size, const FILTER_PROC_VIDEO* const ctx, const Fn& fill) noexcept
     requires kIsProcessor<Fn, Writer>
 {
-    if (size == 0uz) {
+    if (size == 0) {
         return Clear(ctx);
     }
 
@@ -258,7 +258,7 @@ std::error_code Store::Rebuild(const size_t size, const FILTER_PROC_VIDEO* const
         remaining -= chunk;
 
         const auto is_sized = [&slot, chunk] noexcept {
-            return std::cmp_equal(slot.size, chunk) && (chunk == 0uz || slot.value != nullptr);
+            return std::cmp_equal(slot.size, chunk) && (chunk == 0 || slot.value != nullptr);
         };
 
         if (is_sized()) {
@@ -276,7 +276,7 @@ std::error_code Store::Rebuild(const size_t size, const FILTER_PROC_VIDEO* const
     }
 
     {
-        Writer dst(0uz);
+        Writer dst(0);
         if (const auto ec = dst.Process(size, fill); ec != std::error_code{}) {
             const auto clear = Clear(ctx);
             return clear != std::error_code{} ? clear : ec;
@@ -292,7 +292,7 @@ std::error_code Store::Rebuild(const size_t size, const FILTER_PROC_VIDEO* const
 
 template <size_t Bytes, typename Fn>
 std::error_code Store::Write(const size_t offset, const FILTER_PROC_VIDEO* const ctx, const Fn& encode) noexcept
-    requires(Bytes > 0uz && Bytes <= kCapacity) && kIsProcessor<Fn, Writer>
+    requires(Bytes > 0 && Bytes <= kCapacity) && kIsProcessor<Fn, Writer>
 {
     if (state_ == State::kDisabled) {
         return make_error_code(Error::kUnavailable);
@@ -343,7 +343,7 @@ std::error_code Store::Restore(const size_t expected, const Fn& decode) noexcept
             return size.error();
         }
 
-        if (*size == 0uz) {
+        if (*size == 0) {
             return make_error_code(Error::kNoData);
         }
 
@@ -353,7 +353,7 @@ std::error_code Store::Restore(const size_t expected, const Fn& decode) noexcept
     }
 
     {
-        Reader src(0uz);
+        Reader src(0);
         if (const auto ec = src.Process(expected, decode); ec != std::error_code{}) {
             return ec;
         }

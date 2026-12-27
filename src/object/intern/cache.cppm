@@ -10,7 +10,7 @@ import :storage;
 
 namespace blur::object::cache {
 enum class Error : uint8_t {
-    kTooFewFrames = 1u,
+    kTooFewFrames = 1,
     kUnknownObjectCount,
     kInvalidObjectCount,
     kObjectCountConflict,
@@ -64,7 +64,7 @@ class Instance {
 
             template <size_t N>
             void Read(const size_t frame_idx, std::array<frame::Snapshot, N>& dst) const noexcept {
-                for (size_t i = 0uz; i < N; ++i) {
+                for (size_t i = 0; i < N; ++i) {
                     Read(frame_idx + i, dst[i]);
                 }
             }
@@ -105,7 +105,7 @@ class Instance {
         }
 
       private:
-        size_t objects_ = 0uz;
+        size_t objects_ = 0;
         std::vector<frame::Snapshot*> frames_;
         mapping::File mapping_;
     };

@@ -58,17 +58,17 @@ class ErrorCategory final : public std::error_category {
 constinit const ErrorCategory kErrorCategory{};
 
 constexpr size_t kHeaderBytes = sizeof(uint32_t);
-constexpr size_t kPivotBytes = 2uz * sizeof(float);
-constexpr size_t kTransformBytes = 5uz * sizeof(float);
-constexpr size_t kSnapshotBytes = sizeof(double) + kPivotBytes + (2uz * kTransformBytes) + sizeof(frame::Camera::View);
+constexpr size_t kPivotBytes = 2 * sizeof(float);
+constexpr size_t kTransformBytes = 5 * sizeof(float);
+constexpr size_t kSnapshotBytes = sizeof(double) + kPivotBytes + (2 * kTransformBytes) + sizeof(frame::Camera::View);
 // Persist frames 1 and 2 so frame 0 can use a full stencil immediately after loading.
-constexpr size_t kSnapshotCount = 2uz;
+constexpr size_t kSnapshotCount = 2;
 constexpr size_t kObjectBytes = kSnapshotBytes * kSnapshotCount;
 
 static_assert(std::numeric_limits<int>::max() <= std::numeric_limits<size_t>::max() / kSnapshotCount);
 
-static_assert(std::numeric_limits<float>::is_iec559 && sizeof(float) == 4uz);
-static_assert(std::numeric_limits<double>::is_iec559 && sizeof(double) == 8uz);
+static_assert(std::numeric_limits<float>::is_iec559 && sizeof(float) == 4);
+static_assert(std::numeric_limits<double>::is_iec559 && sizeof(double) == 8);
 static_assert(std::endian::native == std::endian::little);
 
 [[nodiscard]] constexpr size_t ComputeOffset(const size_t idx) noexcept {
@@ -84,12 +84,12 @@ static_assert(std::endian::native == std::endian::little);
 
 template <Serializable... Ts>
 [[nodiscard]] bool TransferLE(storage::Writer& dst, const Ts&... vals) noexcept {
-    return (dst.Transfer(std::as_bytes(std::span<const Ts, 1uz>{&vals, 1uz})) && ...);
+    return (dst.Transfer(std::as_bytes(std::span<const Ts, 1>{&vals, 1})) && ...);
 }
 
 template <Serializable... Ts>
 [[nodiscard]] bool TransferLE(storage::Reader& src, Ts&... vals) noexcept {
-    return (src.Transfer(std::as_writable_bytes(std::span<Ts, 1uz>{&vals, 1uz})) && ...);
+    return (src.Transfer(std::as_writable_bytes(std::span<Ts, 1>{&vals, 1})) && ...);
 }
 
 template <Cursor C>
@@ -203,8 +203,8 @@ std::expected<frame::Stencil, std::error_code> Instance::Update(const FILTER_PRO
 
         bool has_mismatch = false;
         {
-            const size_t first = curr == 0uz ? 1uz : 0uz;
-            const size_t second = curr == 2uz ? 1uz : 2uz;
+            const size_t first = curr == 0 ? 1 : 0;
+            const size_t second = curr == 2 ? 1 : 2;
             const auto ec = collection_.Access(object_idx, [&](const auto& access) noexcept {
                 access.Read(st + first, result->frames_[first]);
                 access.Read(st + second, result->frames_[second]);
@@ -224,8 +224,8 @@ std::expected<frame::Stencil, std::error_code> Instance::Update(const FILTER_PRO
         }
     }
 
-    if (!is_reference && frame_idx >= 1uz && frame_idx <= kSnapshotCount) {
-        Persist((object_idx * kSnapshotCount) + (frame_idx - 1uz), snapshot, ctx);
+    if (!is_reference && frame_idx >= 1 && frame_idx <= kSnapshotCount) {
+        Persist((object_idx * kSnapshotCount) + (frame_idx - 1), snapshot, ctx);
     }
 
     if (!snapshot.IsAvailable()) {
@@ -262,7 +262,7 @@ frame::Snapshot& Instance::Collection::Accessor::Slot(const size_t frame_idx) co
     return std::span{snapshots, count}[object_idx_];
 }
 
-std::expected<Instance::Collection, std::error_code> Instance::Collection::Create(const Layout& layout) noexcept try {
+std::expected<Instance::Collection, std::error_code> Instance::Collection::Create(const Layout& layout) noexcept {
     Collection result;
     {
         const uint64_t frames = layout.frames;
@@ -280,15 +280,18 @@ std::expected<Instance::Collection, std::error_code> Instance::Collection::Creat
     }
 
     result.objects_ = layout.objects;
-    result.frames_.resize(layout.frames, nullptr);
+
+    try {
+        result.frames_.resize(layout.frames, nullptr);
+    } catch (const std::bad_alloc&) {
+        return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
+    } catch (const std::length_error&) {
+        return std::unexpected(std::make_error_code(std::errc::value_too_large));
+    } catch (...) {
+        return std::unexpected(make_error_code(error::generic::Error::kUnexpectedException));
+    }
 
     return result;
-} catch (const std::bad_alloc&) {
-    return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
-} catch (const std::length_error&) {
-    return std::unexpected(std::make_error_code(std::errc::value_too_large));
-} catch (...) {
-    return std::unexpected(make_error_code(error::generic::Error::kUnexpectedException));
 }
 
 Usage Instance::Collection::usage() const noexcept {
@@ -405,17 +408,17 @@ std::expected<Instance::Layout, std::error_code> Instance::Validate(const int fr
 }
 
 void Instance::Invalidate(const int frame, const FILTER_PROC_VIDEO* const ctx) noexcept {
-    if (collection_.frames() == 0uz) {
+    if (collection_.frames() == 0) {
         return;
     }
 
-    const size_t frame_idx = std::min(static_cast<size_t>(std::max(frame, 0)), collection_.frames() - 1uz);
+    const size_t frame_idx = std::min(static_cast<size_t>(std::max(frame, 0)), collection_.frames() - 1);
     if (!collection_.IsInitialized(frame_idx)) {
         return;
     }
 
     collection_.Invalidate(frame_idx);
-    if (frame_idx >= 1uz && frame_idx <= kSnapshotCount) {
+    if (frame_idx >= 1 && frame_idx <= kSnapshotCount) {
         if (const auto ec = Rebuild(ctx); ec != std::error_code{}) {
             if (ec == std::errc::io_error) {
                 collection_ = {};
@@ -433,7 +436,7 @@ std::error_code Instance::Init(const Layout& layout, const bool is_reference,
     }
 
     bool can_rebuild = true;
-    if (!is_cleared_ && collection_.frames() == 0uz) {
+    if (!is_cleared_ && collection_.frames() == 0) {
         const double last_time =
             std::max(0.0, ctx->object->time_total - (static_cast<double>(ctx->scene->scale) / ctx->scene->rate));
         const auto ec = Restore(layout, last_time);
@@ -487,7 +490,7 @@ std::error_code Instance::Rebuild(const FILTER_PROC_VIDEO* const ctx) noexcept {
         const auto encoded =
             storage::Writer::Encode<kObjectBytes>([](storage::Writer& dst) noexcept -> std::error_code {
                 const frame::Snapshot empty{};
-                for (size_t i = 0uz; i < kSnapshotCount; ++i) {
+                for (size_t i = 0; i < kSnapshotCount; ++i) {
                     if (!WriteSnapshot(dst, empty)) {
                         return storage::Error::kWriteFailed;
                     }
@@ -505,8 +508,8 @@ std::error_code Instance::Rebuild(const FILTER_PROC_VIDEO* const ctx) noexcept {
             return storage::Error::kWriteFailed;
         }
 
-        if (!collection_.IsInitialized(1uz) && !collection_.IsInitialized(2uz)) {
-            for (size_t object_idx = 0uz; object_idx < collection_.objects(); ++object_idx) {
+        if (!collection_.IsInitialized(1) && !collection_.IsInitialized(2)) {
+            for (size_t object_idx = 0; object_idx < collection_.objects(); ++object_idx) {
                 if (!dst.Transfer(std::span{bytes})) {
                     return storage::Error::kWriteFailed;
                 }
@@ -515,10 +518,10 @@ std::error_code Instance::Rebuild(const FILTER_PROC_VIDEO* const ctx) noexcept {
             return {};
         }
 
-        for (size_t object_idx = 0uz; object_idx < collection_.objects(); ++object_idx) {
+        for (size_t object_idx = 0; object_idx < collection_.objects(); ++object_idx) {
             std::array<frame::Snapshot, kSnapshotCount> snapshots{};
             if (const auto ec =
-                    collection_.Access(object_idx, [&](const auto& access) noexcept { access.Read(1uz, snapshots); });
+                    collection_.Access(object_idx, [&](const auto& access) noexcept { access.Read(1, snapshots); });
                 ec != std::error_code{}) {
                 return ec;
             }
@@ -570,7 +573,7 @@ std::error_code Instance::Restore(const Layout& layout, const double last_time) 
     {
         const auto decode = [&restored, &layout, last_time](storage::Reader& src) noexcept -> std::error_code {
             {
-                uint32_t len = 0u;
+                uint32_t len = 0;
                 if (!TransferLE(src, len)) {
                     return storage::Error::kReadFailed;
                 }
@@ -585,8 +588,8 @@ std::error_code Instance::Restore(const Layout& layout, const double last_time) 
                 return collection.error();
             }
 
-            for (size_t object_idx = 0uz; object_idx < collection->objects(); ++object_idx) {
-                for (size_t frame_idx = 1uz; frame_idx <= kSnapshotCount; ++frame_idx) {
+            for (size_t object_idx = 0; object_idx < collection->objects(); ++object_idx) {
+                for (size_t frame_idx = 1; frame_idx <= kSnapshotCount; ++frame_idx) {
                     frame::Snapshot snapshot{};
                     if (!TransferFields(src, snapshot.time_, snapshot.offset_, snapshot.camera_)) {
                         return storage::Error::kReadFailed;

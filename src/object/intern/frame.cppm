@@ -19,7 +19,7 @@ class Sampler;
 
 namespace blur::object::frame {
 enum class Order : uint8_t {
-    kForward = 0u,
+    kForward = 0,
     kReverse,
 };
 
@@ -40,7 +40,7 @@ struct Offset {
 
 struct Camera {
     enum class View : uint8_t {
-        kNone = 0u,
+        kNone = 0,
         kCamera,
         kUser,
     };
@@ -98,8 +98,8 @@ class Stencil {
     };
 
     template <typename Fn, typename T>
-    static constexpr bool kIsHandler = kIsCase<Fn, T, 0uz, 2uz> && kIsCase<Fn, T, 1uz, 2uz> &&
-                                       kIsCase<Fn, T, 0uz, 3uz> && kIsCase<Fn, T, 1uz, 3uz> && kIsCase<Fn, T, 2uz, 3uz>;
+    static constexpr bool kIsHandler = kIsCase<Fn, T, 0, 2> && kIsCase<Fn, T, 1, 2> && kIsCase<Fn, T, 0, 3> &&
+                                       kIsCase<Fn, T, 1, 3> && kIsCase<Fn, T, 2, 3>;
 
   public:
     // NOLINTBEGIN(readability-redundant-inline-specifier)
@@ -111,29 +111,29 @@ class Stencil {
     template <typename T, typename Fn>
         requires kIsHandler<Fn, T>
     [[nodiscard]] std::expected<T, std::error_code> Dispatch(const Fn& fn) const noexcept {
-        assert(size_ >= 2uz && size_ <= 3uz);
+        assert(size_ >= 2 && size_ <= 3);
         assert(curr_ < size_);
         assert(st_ + size_ <= frames_.size());
 
-        if (size_ == 2uz) {
-            const std::span<const Snapshot, 2uz> frames{std::span{frames_}.subspan(st_, 2uz)};
+        if (size_ == 2) {
+            const std::span<const Snapshot, 2> frames{std::span{frames_}.subspan(st_, 2)};
 
-            if (curr_ == 0uz) {
-                return fn.template operator()<0uz>(frames);
+            if (curr_ == 0) {
+                return fn.template operator()<0>(frames);
             }
 
-            return fn.template operator()<1uz>(frames);
+            return fn.template operator()<1>(frames);
         }
 
-        const std::span<const Snapshot, 3uz> frames{frames_};
+        const std::span<const Snapshot, 3> frames{frames_};
 
         switch (curr_) {
-            case 0uz:
-                return fn.template operator()<0uz>(frames);
-            case 1uz:
-                return fn.template operator()<1uz>(frames);
+            case 0:
+                return fn.template operator()<0>(frames);
+            case 1:
+                return fn.template operator()<1>(frames);
             default:
-                return fn.template operator()<2uz>(frames);
+                return fn.template operator()<2>(frames);
         }
     }
 
@@ -142,30 +142,30 @@ class Stencil {
 
     // NOLINTNEXTLINE(readability-redundant-inline-specifier)
     inline void Select() noexcept {
-        if (curr_ == 2uz) {
+        if (curr_ == 2) {
             if (!frames_[1].IsAvailable()) {
-                curr_ = 0uz;
-                size_ = 1uz;
+                curr_ = 0;
+                size_ = 1;
             } else if (!frames_[0].IsAvailable()) {
-                st_ = 1uz;
-                curr_ = 1uz;
-                size_ = 2uz;
+                st_ = 1;
+                curr_ = 1;
+                size_ = 2;
             }
 
             return;
         }
 
-        if (!frames_[1uz - curr_].IsAvailable()) {
-            curr_ = 0uz;
-            size_ = 1uz;
+        if (!frames_[1 - curr_].IsAvailable()) {
+            curr_ = 0;
+            size_ = 1;
         } else if (!frames_[2].IsAvailable()) {
-            size_ = 2uz;
+            size_ = 2;
         }
     }
 
     size_t curr_;
-    size_t size_ = 3uz;
-    size_t st_ = 0uz;
+    size_t size_ = 3;
+    size_t st_ = 0;
     std::array<Snapshot, 3> frames_;
 };
 
@@ -193,7 +193,7 @@ class Sample {
     [[nodiscard]] const std::array<Eigen::Vector2f, N>& pivot() const noexcept { return pivot_; }
 
     [[nodiscard]] size_t size() const noexcept {
-        return 1uz + empties_.size() + static_cast<size_t>(camera_.has_value());
+        return 1 + empties_.size() + static_cast<size_t>(camera_.has_value());
     }
 
     template <Order Ord = Order::kForward, typename Fn>
@@ -244,7 +244,7 @@ class Sample {
         return {};
     }
 
-    container::small::Vector<Series, 5uz> empties_;
+    container::small::Vector<Series, 5> empties_;
     std::optional<Series> camera_;
     Series target_{};
     std::array<Eigen::Vector2f, N> pivot_{};

@@ -11,7 +11,7 @@ class File {
 
     // NOLINTBEGIN(readability-redundant-inline-specifier)
     [[nodiscard]] inline std::byte* data() noexcept { return data_.get(); }
-    [[nodiscard]] inline size_t size() const noexcept { return data_ != nullptr ? size_ : 0uz; }
+    [[nodiscard]] inline size_t size() const noexcept { return data_ != nullptr ? size_ : 0; }
     // NOLINTEND(readability-redundant-inline-specifier)
 
     template <typename Fn>
@@ -41,6 +41,6 @@ class File {
     [[nodiscard]] bool TryInvoke(const void* arg, Operation op) const noexcept;
 
     std::unique_ptr<std::byte, Unmap> data_;
-    size_t size_ = 0uz;
+    size_t size_ = 0;
 };
 }  // namespace blur::mapping

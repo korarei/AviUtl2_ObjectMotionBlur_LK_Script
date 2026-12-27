@@ -67,7 +67,7 @@ void Error(const std::error_code& ec) noexcept;
 
 namespace context {
 enum class State : uint8_t {
-    kIdle = 0u,
+    kIdle = 0,
     kPlaying,
     kRendering,
 };

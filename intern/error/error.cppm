@@ -8,7 +8,7 @@ import std.compat;
 
 export namespace blur::error::generic {
 enum class Error : uint8_t {
-    kUnexpectedException = 1u,
+    kUnexpectedException = 1,
 };
 
 [[nodiscard]] std::error_code make_error_code(Error error) noexcept;
@@ -19,7 +19,7 @@ struct std::is_error_code_enum<blur::error::generic::Error> : std::true_type {};
 
 export namespace blur::error::direct3d {
 enum class Error : uint8_t {
-    kDeviceHung = 1u,
+    kDeviceHung = 1,
     kDeviceRemoved,
     kDeviceReset,
     kDriverError,

@@ -25,6 +25,7 @@ target_sources(blur_object
             intern/renderer.cppm
             intern/storage.cppm
             intern/sync.cppm
+            intern/types.cppm
 )
 
 blur_target_shaders(blur_object

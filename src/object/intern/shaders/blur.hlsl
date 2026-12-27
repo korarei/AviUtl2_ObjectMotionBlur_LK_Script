@@ -1,9 +1,9 @@
 static const float kEpsilon = 1.0e-5;
 static const float3 kBT709 = float3(0.2126, 0.7152, 0.0722);
 
-Texture2D target_image : register(t0);
+Texture2D img : register(t0);
 Texture2D map : register(t1);
-StructuredBuffer<float2x3> trajectory : register(t2);
+Buffer<float2> traj : register(t2);
 SamplerState linear_sampler : register(s0);
 
 cbuffer params : register(b0) {
@@ -22,7 +22,6 @@ The following function is a modified version of pcg4d function
 Original implementation by Mark Jarzynski & Marc Olano
 https://github.com/markjarzynski/PCG3D/blob/master/LICENSE
 */
-
 uint4 pcg4d(uint4 v) {
     v = v * 1664525u + 1013904223u;
 
@@ -42,11 +41,11 @@ uint4 pcg4d(uint4 v) {
 }
 
 inline float hash(float2 p, float2 s) {
-    return dot(pcg4d(uint4(p, s)), 1u) / 4294967295.0;
+    return dot(pcg4d(uint4(float4(p, s))), 1u) / 4294967295.0;
 }
 
 inline float4 Sample(float2 pos) {
-    return target_image.Sample(linear_sampler, pos * texel);
+    return img.Sample(linear_sampler, pos * texel);
 }
 
 inline float4 Tint(float4 color, float t) {
@@ -61,21 +60,20 @@ inline float4 Tint(float4 color, float t) {
 float4 main(float4 pos: SV_Position) : SV_Target {
     const float dither = hash(pos.xy, seed.xx);
 
-    pos.xyz = float3(pos.xy + origin, 1.0);
-
+    pos.xy += origin;
     const float4 dry = Sample(pos.xy) * mix.x;
 
     float4 wet = float4(0.0, 0.0, 0.0, 0.0);
     {
         float norm = 0.0;
-
         for (int i = 0; i < samples; ++i) {
-            const float2x3 node = trajectory[i];
+            const int base = 3 * i;
+            const float2 p = mad(traj[base], pos.x, mad(traj[base + 1], pos.y, traj[base + 2]));
             const float t = (float(i) + 0.5) * rcp(float(samples));
-            const float weight = smoothstep(0.0, falloff.x, t) * smoothstep(0.0, falloff.y, 1.0 - t);
+            const float w = smoothstep(0.0, falloff.x, t) * smoothstep(0.0, falloff.y, 1.0 - t);
 
-            wet += Tint(Sample(float2(dot(node[0], pos.xyz), dot(node[1], pos.xyz))), t) * weight;
-            norm += weight;
+            wet = mad(Tint(Sample(p), t), w, wet);
+            norm += w;
         }
 
         wet *= rcp(norm);

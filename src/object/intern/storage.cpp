@@ -54,7 +54,7 @@ std::error_code Store::Clear(const FILTER_PROC_VIDEO* const ctx) noexcept {
 
     std::error_code ec{};
     {
-        size_t i = 0uz;
+        size_t i = 0;
         while (i < slots_.size() && slots_[i].size == 0) {
             ++i;
         }
@@ -87,7 +87,7 @@ std::error_code Store::Clear(const FILTER_PROC_VIDEO* const ctx) noexcept {
 }
 
 std::expected<size_t, std::error_code> Store::ComputeSize() noexcept {
-    for (size_t i = 0uz; i < slots_.size(); ++i) {
+    for (size_t i = 0; i < slots_.size(); ++i) {
         const auto& slot = slots_[i];
         if (slot.size < 0 || std::cmp_greater(slot.size, kSlotBytes) || (slot.size != 0 && slot.value == nullptr)) {
             return std::unexpected(make_error_code(Error::kInvalidData));
@@ -97,7 +97,7 @@ std::expected<size_t, std::error_code> Store::ComputeSize() noexcept {
             continue;
         }
 
-        for (size_t j = i + 1uz; j < slots_.size(); ++j) {
+        for (size_t j = i + 1; j < slots_.size(); ++j) {
             if (slots_[j].size != 0) {
                 return std::unexpected(make_error_code(Error::kInvalidData));
             }
@@ -114,10 +114,10 @@ FILTER_ITEM_DATA<Store::Revision> Store::revision_(L"Internal::Revision");
 std::array<FILTER_ITEM_DATA<void>, Store::kSlotCount> Store::slots_ = []<size_t... Is>(std::index_sequence<Is...>) {
     static constexpr auto names = [] consteval {
         constexpr std::wstring_view prefix = L"Internal::PersistentData[";
-        constexpr size_t max_digits = std::numeric_limits<size_t>::digits10 + 1uz;
+        constexpr size_t max_digits = std::numeric_limits<size_t>::digits10 + 1;
 
-        std::array<std::array<wchar_t, prefix.size() + max_digits + 2uz>, sizeof...(Is)> result{};
-        for (size_t i = 0uz; i < sizeof...(Is); ++i) {
+        std::array<std::array<wchar_t, prefix.size() + max_digits + 2>, sizeof...(Is)> result{};
+        for (size_t i = 0; i < sizeof...(Is); ++i) {
             std::array<char, max_digits> num{};
             const auto* const ptr = std::to_chars(num.data(), std::to_address(num.end()), i).ptr;
 

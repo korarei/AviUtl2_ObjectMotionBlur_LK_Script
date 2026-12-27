@@ -63,7 +63,7 @@ class Quadratic {
 
 // Time is measured in frames from the current frame, with positive values pointing into the past.
 template <size_t Curr, size_t N>
-    requires(N >= 2uz && N <= 3uz && Curr < N)
+    requires(N >= 2 && N <= 3 && Curr < N)
 class Fitter {
   private:
     template <typename T>
@@ -77,7 +77,7 @@ class Fitter {
 
   public:
     explicit constexpr Fitter(const float smoothness) noexcept {
-        if constexpr (N == 3uz) {
+        if constexpr (N == 3) {
             const float s = std::clamp(smoothness, 0.0f, 1.0f);
             bias_ = 1.0f + (2.0f * s * (1.0f + s));
         }
@@ -103,23 +103,23 @@ class Fitter {
         typename Quadratic<dim>::Coeffs coeffs;
         coeffs.col(0) = to_arr(vals[Curr]).matrix();
 
-        if constexpr (N == 2uz) {
+        if constexpr (N == 2) {
             coeffs.col(1) = (to_arr(vals[0]) - to_arr(vals[1])).matrix();
             coeffs.col(2).setZero();
         } else {
-            const std::array<Arr, 2uz> d{to_arr(vals[1]) - to_arr(vals[0]), to_arr(vals[2]) - to_arr(vals[1])};
+            const std::array<Arr, 2> d{to_arr(vals[1]) - to_arr(vals[0]), to_arr(vals[2]) - to_arr(vals[1])};
             const Arr a = d[1] - d[0];
 
-            const std::array<Arr, 2uz> abs_d{d[0].abs(), d[1].abs()};
+            const std::array<Arr, 2> abs_d{d[0].abs(), d[1].abs()};
             const float jump = a.abs().sum() / std::max(abs_d[0].sum() + abs_d[1].sum(), 1e-6f);
             const float w = std::clamp(bias_ - (4.0f * jump), 0.0f, 1.0f);
 
-            constexpr size_t seg = Curr == 2uz ? 1uz : 0uz;
+            constexpr size_t seg = Curr == 2 ? 1 : 0;
             const Arr& slope = std::get<seg>(d);
             const Arr& bound = std::get<seg>(abs_d);
             const Arr quad = (a * 0.5f).max(-bound).min(bound) * w;
 
-            if constexpr (Curr == 0uz) {
+            if constexpr (Curr == 0) {
                 coeffs.col(1) = ((-slope * w) + quad).matrix();
             } else {
                 coeffs.col(1) = ((-slope * w) - quad).matrix();

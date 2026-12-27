@@ -1,5 +1,7 @@
 module;
 
+#include <cassert>
+
 #include <d3d11.h>
 #include <wrl/client.h>
 
@@ -13,282 +15,235 @@ import std.compat;
 import blur.error;
 
 import :renderer;
+import :types;
 
 namespace blur::object::renderer {
+static_assert(kMaxExtent<int> > 0 && kMaxExtent<int> <= D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION);
+
 namespace {
 using Microsoft::WRL::ComPtr;
 
-namespace d3d {
 using error::direct3d::Error;
 using error::direct3d::ToErrorCode;
 
-std::mutex mutex;
+struct Resources {
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> ctx;
+    ComPtr<ID3D11DepthStencilState> dss;
+    ComPtr<ID3D11VertexShader> vs;
+    ComPtr<ID3D11PixelShader> ps;
+    ComPtr<ID3D11SamplerState> sampler;
+    ComPtr<ID3D11Buffer> cb;
+    ComPtr<ID3D11Buffer> traj;
+    ComPtr<ID3D11ShaderResourceView> traj_srv;
+};
 
-ComPtr<ID3D11Device> device = nullptr;
-ComPtr<ID3D11DeviceContext> ctx = nullptr;
+Resources resources;
 
-ComPtr<ID3D11DepthStencilState> dss = nullptr;
-ComPtr<ID3D11VertexShader> vs = nullptr;
-ComPtr<ID3D11PixelShader> ps = nullptr;
-ComPtr<ID3D11SamplerState> smp = nullptr;
-ComPtr<ID3D11Buffer> cb = nullptr;
+[[nodiscard]] std::error_code Check(ID3D11Device* const device, const HRESULT hr, const Error fallback) noexcept {
+    if (hr != DXGI_ERROR_DEVICE_REMOVED && hr != DXGI_ERROR_DEVICE_RESET && hr != DXGI_ERROR_DEVICE_HUNG) {
+        return ToErrorCode(hr, fallback);
+    }
 
-struct {
-    ComPtr<ID3D11Buffer> buf = nullptr;
-    ComPtr<ID3D11ShaderResourceView> srv = nullptr;
-    size_t capacity = 0uz;
-} trajectory{};
-}  // namespace d3d
+    const HRESULT reason = device->GetDeviceRemovedReason();
+    Reset();
 
-void Release() {
-    d3d::trajectory.buf.Reset();
-    d3d::trajectory.srv.Reset();
-    d3d::trajectory.capacity = 0uz;
-
-    d3d::cb.Reset();
-    d3d::smp.Reset();
-    d3d::ps.Reset();
-    d3d::vs.Reset();
-    d3d::dss.Reset();
-
-    d3d::ctx.Reset();
-    d3d::device.Reset();
+    return FAILED(reason) ? ToErrorCode(reason, Error::kDeviceRemoved) : ToErrorCode(hr, fallback);
 }
 
-[[nodiscard]] std::error_code EnsurePipeline(ID3D11Texture2D* const tex) {
-    {
-        ComPtr<ID3D11Device> device;
-        tex->GetDevice(&device);
-
-        if (d3d::device != nullptr && d3d::device == device) {
-            return {};
-        }
-
-        Release();
-
-        d3d::device = std::move(device);
-        d3d::device->GetImmediateContext(&d3d::ctx);
-    }
-
-    const auto check = [](const HRESULT hr, const d3d::Error fallback) -> std::error_code {
-        if (FAILED(hr)) {
-            Release();
-            return d3d::ToErrorCode(hr, fallback);
-        }
-
-        return {};
-    };
+[[nodiscard]] std::error_code Init(ComPtr<ID3D11Device> device) {
+    Resources next;
+    device->GetImmediateContext(&next.ctx);
 
     {
-        constexpr D3D11_DEPTH_STENCILOP_DESC stencil_op{
-            .StencilFailOp = D3D11_STENCIL_OP_KEEP,
-            .StencilDepthFailOp = D3D11_STENCIL_OP_KEEP,
-            .StencilPassOp = D3D11_STENCIL_OP_KEEP,
-            .StencilFunc = D3D11_COMPARISON_ALWAYS,
-        };
+        D3D11_DEPTH_STENCIL_DESC desc{};
+        desc.DepthFunc = D3D11_COMPARISON_ALWAYS;
+        desc.StencilReadMask = D3D11_DEFAULT_STENCIL_READ_MASK;
+        desc.StencilWriteMask = D3D11_DEFAULT_STENCIL_WRITE_MASK;
+        desc.FrontFace.StencilFailOp = D3D11_STENCIL_OP_KEEP;
+        desc.FrontFace.StencilDepthFailOp = D3D11_STENCIL_OP_KEEP;
+        desc.FrontFace.StencilPassOp = D3D11_STENCIL_OP_KEEP;
+        desc.FrontFace.StencilFunc = D3D11_COMPARISON_ALWAYS;
+        desc.BackFace = desc.FrontFace;
 
-        constexpr D3D11_DEPTH_STENCIL_DESC desc{
-            .DepthEnable = FALSE,
-            .DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO,
-            .DepthFunc = D3D11_COMPARISON_ALWAYS,
-            .StencilEnable = FALSE,
-            .StencilReadMask = D3D11_DEFAULT_STENCIL_READ_MASK,
-            .StencilWriteMask = D3D11_DEFAULT_STENCIL_WRITE_MASK,
-            .FrontFace = stencil_op,
-            .BackFace = stencil_op,
-        };
-
-        if (const auto ec = check(d3d::device->CreateDepthStencilState(&desc, &d3d::dss),
-                                  d3d::Error::kCreateDepthStencilStateFailed)) {
-            return ec;
+        if (const HRESULT hr = device->CreateDepthStencilState(&desc, &next.dss); FAILED(hr)) {
+            return Check(device.Get(), hr, Error::kCreateDepthStencilStateFailed);
         }
     }
 
-    if (const auto ec = check(d3d::device->CreateVertexShader(g_fullscreen, sizeof(g_fullscreen), nullptr, &d3d::vs),
-                              d3d::Error::kCreateVertexShaderFailed)) {
-        return ec;
+    if (const HRESULT hr = device->CreateVertexShader(g_fullscreen, sizeof(g_fullscreen), nullptr, &next.vs);
+        FAILED(hr)) {
+        return Check(device.Get(), hr, Error::kCreateVertexShaderFailed);
     }
 
-    if (const auto ec = check(d3d::device->CreatePixelShader(g_blur, sizeof(g_blur), nullptr, &d3d::ps),
-                              d3d::Error::kCreatePixelShaderFailed)) {
-        return ec;
+    if (const HRESULT hr = device->CreatePixelShader(g_blur, sizeof(g_blur), nullptr, &next.ps); FAILED(hr)) {
+        return Check(device.Get(), hr, Error::kCreatePixelShaderFailed);
     }
 
     {
-        constexpr D3D11_SAMPLER_DESC desc{
-            .Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR,
-            .AddressU = D3D11_TEXTURE_ADDRESS_BORDER,
-            .AddressV = D3D11_TEXTURE_ADDRESS_BORDER,
-            .AddressW = D3D11_TEXTURE_ADDRESS_BORDER,
-            .MipLODBias = 0.0f,
-            .MaxAnisotropy = 0u,
-            .ComparisonFunc = D3D11_COMPARISON_NEVER,
-            .BorderColor = {0.0f, 0.0f, 0.0f, 0.0f},
-            .MinLOD = 0.0f,
-            .MaxLOD = D3D11_FLOAT32_MAX,
-        };
+        D3D11_SAMPLER_DESC desc{};
+        desc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+        desc.AddressU = D3D11_TEXTURE_ADDRESS_BORDER;
+        desc.AddressV = D3D11_TEXTURE_ADDRESS_BORDER;
+        desc.AddressW = D3D11_TEXTURE_ADDRESS_BORDER;
+        desc.MaxAnisotropy = 1;
+        desc.ComparisonFunc = D3D11_COMPARISON_NEVER;
+        desc.MaxLOD = D3D11_FLOAT32_MAX;
 
-        if (const auto ec =
-                check(d3d::device->CreateSamplerState(&desc, &d3d::smp), d3d::Error::kCreateSamplerStateFailed)) {
-            return ec;
+        if (const HRESULT hr = device->CreateSamplerState(&desc, &next.sampler); FAILED(hr)) {
+            return Check(device.Get(), hr, Error::kCreateSamplerStateFailed);
         }
     }
 
     {
-        constexpr D3D11_BUFFER_DESC desc{
-            .ByteWidth = sizeof(Parameter),
-            .Usage = D3D11_USAGE_DYNAMIC,
-            .BindFlags = D3D11_BIND_CONSTANT_BUFFER,
-            .CPUAccessFlags = D3D11_CPU_ACCESS_WRITE,
-            .MiscFlags = 0u,
-            .StructureByteStride = 0u,
-        };
+        D3D11_BUFFER_DESC desc{};
+        desc.ByteWidth = sizeof(Param);
+        desc.Usage = D3D11_USAGE_DYNAMIC;
+        desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
 
-        if (const auto ec =
-                check(d3d::device->CreateBuffer(&desc, nullptr, &d3d::cb), d3d::Error::kCreateBufferFailed)) {
-            return ec;
+        if (const HRESULT hr = device->CreateBuffer(&desc, nullptr, &next.cb); FAILED(hr)) {
+            return Check(device.Get(), hr, Error::kCreateBufferFailed);
         }
     }
+
+    {
+        D3D11_BUFFER_DESC desc{};
+        desc.ByteWidth = kMaxSamples<UINT> * static_cast<UINT>(sizeof(Float2x3));
+        desc.Usage = D3D11_USAGE_DYNAMIC;
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+
+        if (const HRESULT hr = device->CreateBuffer(&desc, nullptr, &next.traj); FAILED(hr)) {
+            return Check(device.Get(), hr, Error::kCreateBufferFailed);
+        }
+    }
+
+    {
+        D3D11_SHADER_RESOURCE_VIEW_DESC view{};
+        view.Format = DXGI_FORMAT_R32G32_FLOAT;
+        view.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+        view.Buffer.NumElements = 3u * kMaxSamples<UINT>;
+
+        if (const HRESULT hr = device->CreateShaderResourceView(next.traj.Get(), &view, &next.traj_srv); FAILED(hr)) {
+            return Check(device.Get(), hr, Error::kCreateShaderResourceViewFailed);
+        }
+    }
+
+    next.device = std::move(device);
+    resources = std::move(next);
 
     return {};
+}
+
+[[nodiscard]] std::expected<void*, std::error_code> MapBuffer(ID3D11Buffer* const buffer) {
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if (const HRESULT hr = resources.ctx->Map(buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped); FAILED(hr)) {
+        return std::unexpected(Check(resources.device.Get(), hr, Error::kMapBufferFailed));
+    }
+
+    return mapped.pData;
 }
 }  // namespace
 
-std::error_code Context::Draw(const Target& target, const Parameter& param) const {
-    {
-        D3D11_MAPPED_SUBRESOURCE mapped{};
-        if (const HRESULT hr = d3d::ctx->Map(d3d::cb.Get(), 0u, D3D11_MAP_WRITE_DISCARD, 0u, &mapped); FAILED(hr)) {
-            return d3d::ToErrorCode(hr, d3d::Error::kMapBufferFailed);
-        }
+Pass::Mapping::~Mapping() {
+    if (!data_.empty()) {
+        resources.ctx->Unmap(resources.traj.Get(), 0);
+    }
+}
 
-        std::memcpy(mapped.pData, &param, sizeof(param));
-        d3d::ctx->Unmap(d3d::cb.Get(), 0u);
-
-        d3d::ctx->PSSetConstantBuffers(0u, 1u, d3d::cb.GetAddressOf());
+std::error_code Pass::Update(ID3D11Texture2D* const tex) {
+    ComPtr<ID3D11Device> device;
+    tex->GetDevice(&device);
+    if (resources.device == device) {
+        return {};
     }
 
-    if (target.trajectory.size() <= d3d::trajectory.capacity) {
-        D3D11_MAPPED_SUBRESOURCE mapped{};
-        if (const HRESULT hr = d3d::ctx->Map(d3d::trajectory.buf.Get(), 0u, D3D11_MAP_WRITE_DISCARD, 0u, &mapped);
-            FAILED(hr)) {
-            return d3d::ToErrorCode(hr, d3d::Error::kMapBufferFailed);
+    return Init(std::move(device));
+}
+
+std::expected<Pass::Mapping, std::error_code> Pass::Map(const int samples) {
+    static_assert(std::is_trivially_default_constructible_v<Float2x3> && std::is_trivially_destructible_v<Float2x3>);
+    assert(samples > 0 && samples <= kMaxSamples<int>);
+
+    const auto mapped = MapBuffer(resources.traj.Get());
+    if (!mapped) {
+        return std::unexpected(mapped.error());
+    }
+
+    const auto count = static_cast<size_t>(samples);
+    auto* const data = ::new (*mapped) Float2x3[count];
+
+    return Mapping{std::span{data, count}};
+}
+
+std::error_code Pass::Draw(const Target& target, const Input& input, const Param& param) {
+    auto* const ctx = resources.ctx.Get();
+
+    {
+        const auto mapped = MapBuffer(resources.cb.Get());
+        if (!mapped) {
+            return mapped.error();
         }
 
-        std::memcpy(mapped.pData, target.trajectory.data(), target.trajectory.size() * sizeof(Float2x3));
-        d3d::ctx->Unmap(d3d::trajectory.buf.Get(), 0u);
-    } else {
-        ComPtr<ID3D11Buffer> buf;
-        {
-            const D3D11_BUFFER_DESC desc{
-                .ByteWidth = static_cast<UINT>(target.trajectory.size() * sizeof(Float2x3)),
-                .Usage = D3D11_USAGE_DYNAMIC,
-                .BindFlags = D3D11_BIND_SHADER_RESOURCE,
-                .CPUAccessFlags = D3D11_CPU_ACCESS_WRITE,
-                .MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED,
-                .StructureByteStride = sizeof(Float2x3),
-            };
-
-            const D3D11_SUBRESOURCE_DATA data{
-                .pSysMem = target.trajectory.data(),
-                .SysMemPitch = 0u,
-                .SysMemSlicePitch = 0u,
-            };
-
-            if (const HRESULT hr = d3d::device->CreateBuffer(&desc, &data, &buf); FAILED(hr)) {
-                return d3d::ToErrorCode(hr, d3d::Error::kCreateBufferFailed);
-            }
-        }
-
-        ComPtr<ID3D11ShaderResourceView> srv;
-        if (const HRESULT hr = d3d::device->CreateShaderResourceView(buf.Get(), nullptr, &srv); FAILED(hr)) {
-            return d3d::ToErrorCode(hr, d3d::Error::kCreateShaderResourceViewFailed);
-        }
-
-        d3d::trajectory.buf = std::move(buf);
-        d3d::trajectory.srv = std::move(srv);
-        d3d::trajectory.capacity = target.trajectory.size();
+        std::memcpy(*mapped, &param, sizeof(param));
+        ctx->Unmap(resources.cb.Get(), 0);
     }
 
     ComPtr<ID3D11ShaderResourceView> img_srv;
-    if (const HRESULT hr = d3d::device->CreateShaderResourceView(target.image, nullptr, &img_srv); FAILED(hr)) {
-        return d3d::ToErrorCode(hr, d3d::Error::kCreateShaderResourceViewFailed);
-    }
-
     ComPtr<ID3D11ShaderResourceView> map_srv;
-    if (const HRESULT hr = d3d::device->CreateShaderResourceView(target.map, nullptr, &map_srv); FAILED(hr)) {
-        return d3d::ToErrorCode(hr, d3d::Error::kCreateShaderResourceViewFailed);
-    }
-
     ComPtr<ID3D11RenderTargetView> rtv;
-    if (const HRESULT hr = d3d::device->CreateRenderTargetView(dst_, nullptr, &rtv); FAILED(hr)) {
-        return d3d::ToErrorCode(hr, d3d::Error::kCreateRenderTargetViewFailed);
-    }
-
-    d3d::ctx->PSSetShader(d3d::ps.Get(), nullptr, 0u);
     {
-        ID3D11ShaderResourceView* const inputs[] = {img_srv.Get(), map_srv.Get(), d3d::trajectory.srv.Get()};
-        d3d::ctx->PSSetShaderResources(0u, 3u, inputs);
-    }
-    d3d::ctx->PSSetSamplers(0u, 1u, d3d::smp.GetAddressOf());
+        auto* const device = resources.device.Get();
+        if (const HRESULT hr = device->CreateShaderResourceView(input.img, nullptr, &img_srv); FAILED(hr)) {
+            return Check(device, hr, Error::kCreateShaderResourceViewFailed);
+        }
 
-    d3d::ctx->OMSetRenderTargets(1u, rtv.GetAddressOf(), nullptr);
+        if (const HRESULT hr = device->CreateShaderResourceView(input.map, nullptr, &map_srv); FAILED(hr)) {
+            return Check(device, hr, Error::kCreateShaderResourceViewFailed);
+        }
+
+        if (const HRESULT hr = device->CreateRenderTargetView(target.tex, nullptr, &rtv); FAILED(hr)) {
+            return Check(device, hr, Error::kCreateRenderTargetViewFailed);
+        }
+    }
+
+    ctx->IASetInputLayout(nullptr);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+
+    ctx->VSSetShader(resources.vs.Get(), nullptr, 0);
+    ctx->HSSetShader(nullptr, nullptr, 0);
+    ctx->DSSetShader(nullptr, nullptr, 0);
+    ctx->GSSetShader(nullptr, nullptr, 0);
 
     {
-        D3D11_TEXTURE2D_DESC desc{};
-        dst_->GetDesc(&desc);
+        D3D11_VIEWPORT vp{};
+        vp.Width = target.w;
+        vp.Height = target.h;
+        vp.MaxDepth = 1.0f;
 
-        const D3D11_VIEWPORT vp{
-            .TopLeftX = 0.0f,
-            .TopLeftY = 0.0f,
-            .Width = static_cast<float>(desc.Width),
-            .Height = static_cast<float>(desc.Height),
-            .MinDepth = 0.0f,
-            .MaxDepth = 1.0f,
-        };
-
-        d3d::ctx->RSSetViewports(1u, &vp);
+        ctx->RSSetState(nullptr);
+        ctx->RSSetViewports(1, &vp);
     }
 
-    d3d::ctx->Draw(3u, 0u);
+    ctx->OMSetBlendState(nullptr, nullptr, 0xffffffffu);
+    ctx->OMSetDepthStencilState(resources.dss.Get(), 0);
+    ctx->OMSetRenderTargets(1, rtv.GetAddressOf(), nullptr);
 
-    d3d::ctx->OMSetRenderTargets(0u, nullptr, nullptr);
-    {
-        static constexpr ID3D11ShaderResourceView* null_srvs[3uz] = {nullptr, nullptr, nullptr};
-        d3d::ctx->PSSetShaderResources(0u, 3u, null_srvs);
-    }
+    ID3D11ShaderResourceView* const srvs[] = {img_srv.Get(), map_srv.Get(), resources.traj_srv.Get()};
+    ctx->PSSetShader(resources.ps.Get(), nullptr, 0);
+    ctx->PSSetConstantBuffers(0, 1, resources.cb.GetAddressOf());
+    ctx->PSSetShaderResources(0, 3, srvs);
+    ctx->PSSetSamplers(0, 1, resources.sampler.GetAddressOf());
+
+    ctx->Draw(3, 0);
+
+    static constexpr ID3D11ShaderResourceView* null_srvs[3]{};
+    ctx->OMSetRenderTargets(0, nullptr, nullptr);
+    ctx->PSSetShaderResources(0, 3, null_srvs);
 
     return {};
 }
 
-std::error_code Render(ID3D11Texture2D* const dst, const FunctionRef callback) {
-    const std::scoped_lock lock(d3d::mutex);
-
-    if (const auto ec = EnsurePipeline(dst); ec != std::error_code{}) {
-        return ec;
-    }
-
-    d3d::ctx->OMSetBlendState(nullptr, nullptr, 0xffffffffu);
-    d3d::ctx->OMSetDepthStencilState(d3d::dss.Get(), 0u);
-
-    d3d::ctx->RSSetState(nullptr);
-
-    d3d::ctx->GSSetShader(nullptr, nullptr, 0u);
-
-    d3d::ctx->IASetInputLayout(nullptr);
-    d3d::ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-
-    d3d::ctx->VSSetShader(d3d::vs.Get(), nullptr, 0u);
-
-    if (const auto ec = callback(Context(dst)); ec != std::error_code{}) {
-        Release();
-        return ec;
-    }
-
-    return {};
-}
-
-void Reset() {
-    const std::scoped_lock lock(d3d::mutex);
-    Release();
-}
+void Reset() { resources = {}; }
 }  // namespace blur::object::renderer

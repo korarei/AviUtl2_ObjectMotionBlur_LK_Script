@@ -6,6 +6,7 @@ import blur.aviutl;
 
 import :props;
 import :storage;
+import :types;
 
 namespace blur::object::props {
 namespace {
@@ -37,12 +38,12 @@ FILTER_ITEM_GROUP group(L"Sampling", false);
 
 namespace viewport {
 FILTER_ITEM_SEPARATOR separator(L"Sampling::Viewport");
-FILTER_ITEM_TRACK sample_limit(L"Sampling::Viewport::SampleLimit", 128.0, 2.0, 4096.0, 1.0);
+FILTER_ITEM_TRACK sample_limit(L"Sampling::Viewport::SampleLimit", 128.0, 0.0, kMaxSamples<double>, 1.0, L"---");
 }  // namespace viewport
 
 namespace render {
 FILTER_ITEM_SEPARATOR separator(L"Sampling::Render");
-FILTER_ITEM_TRACK sample_limit(L"Sampling::Render::SampleLimit", 512.0, 2.0, 4096.0, 1.0);
+FILTER_ITEM_TRACK sample_limit(L"Sampling::Render::SampleLimit", 512.0, 1.0, kMaxSamples<double>, 1.0);
 }  // namespace render
 }  // namespace sampling
 
@@ -66,7 +67,7 @@ FILTER_ITEM_FILE file(
 }  // namespace image
 
 namespace layer {
-FILTER_ITEM_TRACK index(L"Tint::Layer::Index", 0, -200, 200, 1, L"---", 0.5);
+FILTER_ITEM_TRACK index(L"Tint::Layer::Index", 0.0, -200.0, 200.0, 1.0, L"---", 0.5);
 }  // namespace layer
 
 namespace texture {
@@ -203,7 +204,7 @@ void** Layout() noexcept {
         });
         constexpr auto data = storage::Store::Props();
 
-        std::array<void*, base.size() + data.size() + 1uz> result{};
+        std::array<void*, base.size() + data.size() + 1> result{};
         std::ranges::copy(data, std::ranges::copy(base, result.begin()).out);
 
         return result;

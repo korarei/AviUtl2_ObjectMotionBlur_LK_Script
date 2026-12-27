@@ -14,7 +14,7 @@ import blur.error;
 
 export namespace blur::container {
 template <size_t N>
-concept FixedExtent = N > 0uz && N != std::dynamic_extent;
+concept FixedExtent = N > 0 && N != std::dynamic_extent;
 
 namespace small {
 template <typename T, size_t InlineCapacity>

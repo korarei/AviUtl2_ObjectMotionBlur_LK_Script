@@ -16,7 +16,7 @@ import :frame;
 
 namespace blur::object::sync {
 enum class Error : uint8_t {
-    kNonFiniteValue = 1u,
+    kNonFiniteValue = 1,
     kGetTransformFailed,
 };
 
@@ -46,7 +46,7 @@ class Sampler {
                 const bool is_user_view = snapshots[curr].camera().view == frame::Camera::View::kUser;
                 bool has_user_view = false;
 
-                for (size_t idx = 0uz; idx < N; ++idx) {
+                for (size_t idx = 0; idx < N; ++idx) {
                     const auto& snapshot = snapshots[idx];
                     const double time_offset = snapshot.time() - ctx->object->time;
                     if (!std::isfinite(time_offset)) {
@@ -216,7 +216,7 @@ class Sampler {
 
             const int frame = static_cast<int>(val);
 
-            size_t depth = 0uz;
+            size_t depth = 0;
 
             for (int cursor = layer.target - 1; cursor >= layer.min; --cursor) {
                 if (!edit->get_layer_enable(cursor)) {

@@ -17,7 +17,7 @@ using Handle = std::unique_ptr<void, decltype([](HANDLE handle) noexcept { Close
 
 [[nodiscard]] int FilterException(const EXCEPTION_RECORD& record, const std::byte* const data,
                                   const size_t size) noexcept {
-    if (record.ExceptionCode != EXCEPTION_IN_PAGE_ERROR || record.NumberParameters < 2u) {
+    if (record.ExceptionCode != EXCEPTION_IN_PAGE_ERROR || record.NumberParameters < 2) {
         return EXCEPTION_CONTINUE_SEARCH;
     }
 
@@ -27,12 +27,12 @@ using Handle = std::unique_ptr<void, decltype([](HANDLE handle) noexcept { Close
 }
 
 [[nodiscard]] std::expected<Handle, std::error_code> CreateTempFile() noexcept {
-    constexpr size_t max_attempts = 4uz;
-    constexpr size_t dir_capacity = MAX_PATH + 1uz;
+    constexpr size_t max_attempts = 4;
+    constexpr size_t dir_capacity = MAX_PATH + 1;
     constexpr size_t guid_len = std::wstring_view{L"00000000-0000-0000-0000-000000000000"}.size();
     constexpr std::wstring_view prefix = L"au-mb";
     constexpr std::wstring_view suffix = L".tmp";
-    constexpr size_t capacity = (dir_capacity - 1uz) + prefix.size() + 1uz + guid_len + suffix.size() + 1uz;
+    constexpr size_t capacity = (dir_capacity - 1) + prefix.size() + 1 + guid_len + suffix.size() + 1;
 
     static auto* const get_temp_path = [] noexcept {
         auto* const kernel = GetModuleHandleW(L"kernel32.dll");
@@ -46,7 +46,7 @@ using Handle = std::unique_ptr<void, decltype([](HANDLE handle) noexcept { Close
 
     std::array<wchar_t, capacity> path{};
     const auto len = get_temp_path(static_cast<DWORD>(dir_capacity), path.data());
-    if (len == 0u) {
+    if (len == 0) {
         return std::unexpected(GetLastErrorCode());
     }
 
@@ -58,7 +58,7 @@ using Handle = std::unique_ptr<void, decltype([](HANDLE handle) noexcept { Close
     std::ranges::copy(prefix, name.begin());
     const auto guid_dst = name.subspan<prefix.size()>();
 
-    for (size_t attempt = 0uz; attempt < max_attempts; ++attempt) {
+    for (size_t attempt = 0; attempt < max_attempts; ++attempt) {
         GUID guid{};
         if (const auto hr = CoCreateGuid(&guid); FAILED(hr)) {
             return std::unexpected(std::error_code{static_cast<int>(hr), std::system_category()});
@@ -69,7 +69,7 @@ using Handle = std::unique_ptr<void, decltype([](HANDLE handle) noexcept { Close
         }
 
         guid_dst.front() = L'-';
-        *std::ranges::copy(suffix, guid_dst.subspan<1uz + guid_len>().begin()).out = L'\0';
+        *std::ranges::copy(suffix, guid_dst.subspan<1 + guid_len>().begin()).out = L'\0';
 
         auto* const file = CreateFileW(path.data(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, CREATE_NEW,
                                        FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
@@ -88,7 +88,7 @@ using Handle = std::unique_ptr<void, decltype([](HANDLE handle) noexcept { Close
 }  // namespace
 
 std::expected<File, std::error_code> File::Create(const size_t size) noexcept {
-    if (size == 0uz || !std::in_range<int64_t>(size)) {
+    if (size == 0 || !std::in_range<int64_t>(size)) {
         return std::unexpected(std::make_error_code(std::errc::invalid_argument));
     }
 
@@ -100,7 +100,7 @@ std::expected<File, std::error_code> File::Create(const size_t size) noexcept {
         }
 
         const uint64_t bytes = size;
-        mapping.reset(CreateFileMappingW(file->get(), nullptr, PAGE_READWRITE, static_cast<DWORD>(bytes >> 32u),
+        mapping.reset(CreateFileMappingW(file->get(), nullptr, PAGE_READWRITE, static_cast<DWORD>(bytes >> 32),
                                          static_cast<DWORD>(bytes), nullptr));
         if (mapping == nullptr) {
             return std::unexpected(GetLastErrorCode());
