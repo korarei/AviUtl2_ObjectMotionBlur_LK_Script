@@ -66,17 +66,6 @@ template <size_t Curr, size_t N>
 class Fitter {
   private:
     template <typename T>
-    static constexpr bool kIsValue = [] {
-        if constexpr (std::same_as<T, float>) {
-            return true;
-        } else if constexpr (requires { T::RowsAtCompileTime; }) {
-            return T::RowsAtCompileTime > 1 && std::same_as<T, Eigen::Matrix<float, T::RowsAtCompileTime, 1>>;
-        } else {
-            return false;
-        }
-    }();
-
-    template <typename T>
     static constexpr int kDim = [] {
         if constexpr (std::same_as<T, float>) {
             return 1;
@@ -93,7 +82,10 @@ class Fitter {
     }
 
     template <typename T>
-        requires kIsValue<T>
+        requires std::same_as<T, float> || requires {
+            requires T::RowsAtCompileTime > 1;
+            requires std::same_as<T, Eigen::Matrix<float, T::RowsAtCompileTime, 1>>;
+        }
     [[nodiscard]] Quadratic<kDim<T>> Fit(const std::array<T, N>& vals) const noexcept {
         constexpr int dim = kDim<T>;
         using Arr = Eigen::Array<float, dim, 1>;

@@ -162,8 +162,8 @@ class Sampler {
     }
 
     template <typename Fn>
-        requires requires(const Fn& fn, const size_t depth, const frame::Transform& val) {
-            { std::invoke(fn, depth, val) } noexcept -> std::same_as<std::error_code>;
+        requires requires(const Fn& fn, size_t depth, frame::Transform val) {
+            { std::invoke(fn, depth, std::move(val)) } noexcept -> std::same_as<std::error_code>;
         }
     [[nodiscard]] static std::error_code ResolveUpstream(const Query& query, const FILTER_PROC_VIDEO* const ctx,
                                                          const Fn& fn) noexcept {

@@ -110,15 +110,11 @@ class Trajectory {
             curve::Quadratic<1> rot_;
         };
 
-        template <typename Fn, bool HasRotation, size_t Extent>
-        static constexpr bool kIsDispatchCase = requires(const Fn& fn, const std::span<const Link, Extent> links) {
-            { fn.template operator()<HasRotation>(links) } noexcept;
+        template <typename Fn, typename T, bool HasRotation>
+        static constexpr bool kIsDispatchCase = requires(const Fn& fn, const std::span<const Link> links) {
+            { fn.template operator()<HasRotation>(links.first<1uz>()) } noexcept -> std::same_as<T>;
+            { fn.template operator()<HasRotation>(links) } noexcept -> std::same_as<T>;
         };
-
-        template <typename Fn>
-        static constexpr bool kIsDispatcher =
-            kIsDispatchCase<Fn, true, 1uz> && kIsDispatchCase<Fn, true, std::dynamic_extent> &&
-            kIsDispatchCase<Fn, false, 1uz> && kIsDispatchCase<Fn, false, std::dynamic_extent>;
 
       public:
         // NOLINTNEXTLINE(readability-redundant-inline-specifier)
@@ -187,12 +183,12 @@ class Trajectory {
             return {};
         }
 
-        template <typename Fn>
-            requires kIsDispatcher<Fn>
-        decltype(auto) Dispatch(const Fn& fn) const noexcept {
+        template <typename T, typename Fn>
+            requires kIsDispatchCase<Fn, T, true> && kIsDispatchCase<Fn, T, false>
+        T Dispatch(const Fn& fn) const noexcept {
             const std::span<const Link> links{links_.data(), links_.size()};
 
-            const auto invoke = [&]<bool HasRotation> noexcept -> decltype(auto) {
+            const auto invoke = [&]<bool HasRotation> noexcept -> T {
                 if (links.size() == 1uz) {
                     return fn.template operator()<HasRotation>(links.first<1uz>());
                 }

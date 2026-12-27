@@ -14,7 +14,8 @@ import :sync;
 namespace blur::object::cache {
 namespace {
 template <typename T>
-concept Serializable = (std::integral<T> && !std::same_as<std::remove_cv_t<T>, bool>) || std::floating_point<T>;
+concept Serializable =
+    std::same_as<T, std::remove_cv_t<T>> && ((std::integral<T> && !std::same_as<T, bool>) || std::floating_point<T>);
 
 template <typename T>
 concept Cursor = std::same_as<T, storage::Writer> || std::same_as<T, storage::Reader>;

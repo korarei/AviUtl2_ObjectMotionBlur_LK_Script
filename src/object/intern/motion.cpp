@@ -133,7 +133,7 @@ Sweep Trajectory::Measure(const Exposure exposure, const int samples) const noex
     const auto count = static_cast<size_t>(samples);
     const float step = exposure.span / static_cast<float>(count);
 
-    return chain_.Dispatch([&]<bool HasRotation>(const auto links) noexcept -> Sweep {
+    return chain_.Dispatch<Sweep>([&]<bool HasRotation>(const auto links) noexcept -> Sweep {
         const auto corners = [this, links](const float t) noexcept -> Corners {
             const auto node = chain_.ToCurr<HasRotation>(links, t);
             const Eigen::Vector2f p0 = node.translation();
@@ -186,7 +186,7 @@ void Trajectory::Sample(const Exposure exposure, const std::span<Float2x3> outpu
         return;
     }
 
-    chain_.Dispatch([&]<bool HasRotation>(const auto links) noexcept {
+    chain_.Dispatch<void>([&]<bool HasRotation>(const auto links) noexcept {
         for (size_t i = 0uz; i < output.size(); ++i) {
             const auto node = chain_.FromCurr<HasRotation>(links, st + (static_cast<float>(i) * step));
             std::ranges::copy_n(node.data(), node.matrix().size(), output[i].begin());
