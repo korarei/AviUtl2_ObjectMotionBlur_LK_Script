@@ -29,10 +29,10 @@ using Handle = std::unique_ptr<void, decltype([](HANDLE handle) noexcept { Close
 [[nodiscard]] std::expected<Handle, std::error_code> CreateTempFile() noexcept {
     constexpr size_t max_attempts = 4uz;
     constexpr size_t dir_capacity = MAX_PATH + 1uz;
-    constexpr std::wstring_view prefix = L"au-mb";
     constexpr size_t guid_len = std::wstring_view{L"00000000-0000-0000-0000-000000000000"}.size();
-    constexpr wchar_t suffix[] = L".tmp";
-    constexpr size_t capacity = (dir_capacity - 1uz) + prefix.size() + 1uz + guid_len + std::size(suffix);
+    constexpr std::wstring_view prefix = L"au-mb";
+    constexpr std::wstring_view suffix = L".tmp";
+    constexpr size_t capacity = (dir_capacity - 1uz) + prefix.size() + 1uz + guid_len + suffix.size() + 1uz;
 
     static auto* const get_temp_path = [] noexcept {
         auto* const kernel = GetModuleHandleW(L"kernel32.dll");
@@ -69,7 +69,7 @@ using Handle = std::unique_ptr<void, decltype([](HANDLE handle) noexcept { Close
         }
 
         guid_dst.front() = L'-';
-        std::ranges::copy(suffix, guid_dst.subspan<1uz + guid_len>().begin());
+        *std::ranges::copy(suffix, guid_dst.subspan<1uz + guid_len>().begin()).out = L'\0';
 
         auto* const file = CreateFileW(path.data(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, CREATE_NEW,
                                        FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
