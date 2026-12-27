@@ -1,25 +1,17 @@
-module;
-
-#include <windows.h>
-
-#include <cstdint>  // IWYU pragma: keep
-
-#include <logger2.h>
-#include <plugin2.h>
-
 module blur.aviutl;
 
-import std;
+import std.compat;
 
 import blur.string;
 
 namespace blur::aviutl {
 namespace logger {
 namespace {
-void IgnoreLog([[maybe_unused]] LOG_HANDLE* const handle, [[maybe_unused]] const LPCWSTR msg) noexcept {}
+void IgnoreLog(LOG_HANDLE* /*handle*/, const wchar_t* /*msg*/) noexcept {}
 
 class Logger {
-    using LogFn = void (*)(LOG_HANDLE*, LPCWSTR);
+  private:
+    using LogFn = void (*)(LOG_HANDLE*, const wchar_t*);
 
   public:
     constexpr Logger() noexcept = default;
@@ -76,7 +68,8 @@ class Logger {
                                  ? std::format("{} (0x{:08X}): {}", ec.category().name(),
                                                static_cast<uint32_t>(ec.value()), ec.message())
                                  : std::format("{} ({}): {}", ec.category().name(), ec.value(), ec.message());
-            if (const auto u16 = string::ToUtf16(msg); u16.has_value()) {
+
+            if (const auto u16 = string::acp::ToUtf16(msg); u16.has_value()) {
                 Write(member, *u16);
             } else {
                 Write(member, L"unable to log error_code: failed to convert 'acp' to 'utf-16 le'");

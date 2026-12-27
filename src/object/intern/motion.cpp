@@ -1,169 +1,196 @@
-module;
-
-#include <Eigen/Geometry>
-
 module blur.object;
 
 import std.compat;
 
+import blur.eigen;
 import blur.math;
 
+import :curve;
 import :motion;
 
 namespace blur::object::motion {
 namespace {
-[[nodiscard]] Eigen::Vector4f Evaluate(const Chain::Link& link, const float t) {
-    auto vals = link.pos_scale.Evaluate(t);
-    vals.tail<2>() = vals.tail<2>().cwiseMax(link.pos_scale.c0.tail<2>().cwiseMin(kEpsilon));
-    return vals;
+template <typename Derived>
+    requires(Derived::RowsAtCompileTime == 2 && Derived::ColsAtCompileTime > 0 &&
+             std::same_as<typename Derived::Scalar, float>)
+[[nodiscard]] Eigen::Matrix<float, 2, Derived::ColsAtCompileTime> Transform(const Eigen::MatrixBase<Derived>& mat,
+                                                                            const Eigen::Vector2f& scale,
+                                                                            const float rot) noexcept {
+    return (scale.asDiagonal() * math::SinCos(rot).ToMatrix()) * mat;
 }
 
-[[nodiscard]] Eigen::Matrix2f SamplingLinear(const Eigen::Vector4f& vals, const float rot) {
-    return vals.tail<2>().asDiagonal() * blur::math::SinCos(rot).ToMatrix();
-}
-
-[[nodiscard]] Eigen::AffineCompact2f SamplingTransform(const Eigen::Vector4f& vals, const float rot) {
-    Eigen::AffineCompact2f node;
-    node.linear() = SamplingLinear(vals, rot);
-    node.translation() = node.linear() * vals.head<2>();
+[[nodiscard]] Eigen::AffineCompact2f Transform(Eigen::AffineCompact2f node, const Eigen::Vector4f& vals,
+                                               const float rot) noexcept {
+    node.pretranslate(vals.head<2>());
+    node.matrix() = Transform(node.matrix(), vals.tail<2>(), rot);
     return node;
 }
 
-Sweep MeasureTranslation(const Quadratic<Eigen::Vector2f>& offset, const Eigen::Vector2f& dims, const float st,
-                         const float duration, const int samples) {
-    const int count = offset.c2.isZero(0.0f) ? 1 : samples;
-    const float step = duration / static_cast<float>(count);
-    auto prev = offset.Delta(st);
-    Eigen::AlignedBox2f offsets(-prev, -prev);
-    float length = 0.0f;
-    for (int i = 1; i <= count; ++i) {
-        const auto curr = offset.Delta(st + (step * static_cast<float>(i)));
-        offsets.extend(-curr);
-        length += (curr - prev).norm();
-        prev = curr;
-    }
-
-    Eigen::AlignedBox2f box(Eigen::Vector2f::Zero(), dims);
-    box.extend(offsets.min());
-    box.extend(dims + offsets.max());
-    return {.bounds = box, .max_path_length = std::isfinite(length) ? length : std::numeric_limits<float>::max()};
-}
-
-void SampleTranslation(const Chain& chain, const float st, const float step, const std::span<Float2x3> output) {
-    const auto linear = chain.base.linear();
-    const auto origin = chain.base.translation();
-    for (size_t i = 0uz; i < output.size(); ++i) {
-        const Eigen::Vector2f pos = origin + chain.offset.Delta(st + (static_cast<float>(i) * step));
-        output[i] = {
-            {
-                {linear(0, 0), linear(0, 1), pos.x()},
-                {linear(1, 0), linear(1, 1), pos.y()},
-            },
-        };
-    }
-}
-
-}  // namespace
-
-void Chain::Collapse() noexcept {
-    if (links.empty()) {
-        return;
-    }
-
-    const auto& first = links.front();
-    base = SamplingTransform(first.pos_scale.c0, first.rot.c0);
-    Eigen::Vector2f c1 = base.linear() * first.pos_scale.c1.head<2>();
-    Eigen::Vector2f c2 = base.linear() * first.pos_scale.c2.head<2>();
-    for (const auto& link : std::span{links}.subspan<1uz>()) {
-        const auto& vals = link.pos_scale;
-        const auto linear = SamplingLinear(vals.c0, link.rot.c0);
-        base.pretranslate(vals.c0.head<2>());
-        base = linear * base;
-        c1 = linear * (c1 + vals.c1.head<2>());
-        c2 = linear * (c2 + vals.c2.head<2>());
-    }
-    base.pretranslate(offset.c0);
-    offset.c1 += c1;
-    offset.c2 += c2;
-    links.clear();
-}
-
-Sweep MeasureSweep(const Trajectory& trajectory, const int samples) {
-    const auto& chain = trajectory.chain;
-    if (chain.links.empty()) {
-        return MeasureTranslation(chain.offset, trajectory.dims, trajectory.st, trajectory.duration, samples);
-    }
-
-    Eigen::AlignedBox2f box(Eigen::Vector2f::Zero(), trajectory.dims);
-    const float step = trajectory.duration / static_cast<float>(samples);
-    const auto base = trajectory.pose.inverse();
-    const auto corners = [&](const float t) {
-        auto node = base;
-        for (const auto& link : chain.links) {
-            const auto vals = Evaluate(link, t);
-            AppendTransform(node, vals.head<2>(), vals.tail<2>(), link.rot.Evaluate(t));
-        }
-        node.translate(-chain.offset.Evaluate(t));
-
-        const Eigen::Vector2f x = node.linear().col(0) * trajectory.dims.x();
-        const Eigen::Vector2f y = node.linear().col(1) * trajectory.dims.y();
-        const Eigen::Vector2f origin = node.translation();
-        return std::array<Eigen::Vector2f, 4uz>{origin, origin + x, origin + y, origin + x + y};
-    };
-
-    auto prev = corners(trajectory.st);
-    for (const auto& point : prev) {
-        box.extend(point);
-    }
-
-    std::array<float, 4uz> lengths{};
-    for (int i = 1; i <= samples; ++i) {
-        const auto curr = corners(trajectory.st + (step * static_cast<float>(i)));
-        for (size_t j = 0uz; j < curr.size(); ++j) {
-            box.extend(curr[j]);
-            lengths[j] += (curr[j] - prev[j]).norm();
-        }
-        prev = curr;
-    }
-
-    const float len = std::ranges::max(lengths);
+[[nodiscard]] Sweep MakeSweep(const Eigen::AlignedBox2f& box, const float length) noexcept {
     return {
         .bounds = box,
-        .max_path_length = std::isfinite(len) ? len : std::numeric_limits<float>::max(),
+        .max_path_len = std::isfinite(length) ? length : std::numeric_limits<float>::max(),
     };
 }
 
-void SampleTransforms(const Trajectory& trajectory, const std::span<Float2x3> output) {
-    if (output.empty()) {
-        return;
-    }
+[[nodiscard]] Sweep MeasureTranslation(const curve::Quadratic<2>& translation, const Eigen::Vector2f& dims,
+                                       const Exposure& exposure) noexcept {
+    const auto [st, d] = exposure;
+    const float ed = st + d;
+    const auto range = std::minmax(st, ed);
 
-    const float step = trajectory.duration / static_cast<float>(output.size());
-    const float st = trajectory.st + (0.5f * step);
-    const auto& chain = trajectory.chain;
-    if (chain.links.empty()) {
-        SampleTranslation(chain, st, step, output);
-        return;
-    }
+    const auto coeffs = translation.nonconstant();
+    const auto c1 = coeffs.col(0).array();
+    const auto c2 = coeffs.col(1).array();
 
-    const auto& first = chain.links.front();
-    const auto rest = std::span{chain.links}.subspan<1uz>();
-    for (size_t i = 0uz; i < output.size(); ++i) {
-        const float t = st + (static_cast<float>(i) * step);
-        auto node = SamplingTransform(Evaluate(first, t), first.rot.Evaluate(t));
-        for (const auto& link : rest) {
-            const auto vals = Evaluate(link, t);
-            node.pretranslate(vals.head<2>());
-            node = SamplingLinear(vals, link.rot.Evaluate(t)) * node;
+    const Eigen::Array2f t = ((-0.5f * c1) / (c2 == 0.0f).select(1.0f, c2)).max(range.first).min(range.second);
+    const Eigen::Vector2f extremum = ((c1 + (c2 * t)) * t).matrix();
+    const auto first = translation.Evaluate<false>(st);
+    const auto last = translation.Evaluate<false>(ed);
+
+    const Eigen::AlignedBox2f box{
+        -first.cwiseMax(last).cwiseMax(extremum).cwiseMax(0.0f),
+        dims - first.cwiseMin(last).cwiseMin(extremum).cwiseMin(0.0f),
+    };
+
+    const Eigen::Vector2f v_st = (c1 + (c2 * (2.0f * st))).matrix();
+    const Eigen::Vector2f v_ed = (c1 + (c2 * (2.0f * ed))).matrix();
+    const Eigen::Vector2f v_mid2 = v_st + v_ed;
+    const Eigen::Array<float, 2, 4, Eigen::RowMajor> vels{
+        {v_st.x(), v_mid2.x(), v_ed.x(), 0.0f},
+        {v_st.y(), v_mid2.y(), v_ed.y(), 0.0f},
+    };
+
+    return MakeSweep(box, (0.25f * std::abs(d)) * (vels.row(0).square() + vels.row(1).square()).sqrt().sum());
+}
+}  // namespace
+
+void Trajectory::Chain::Link::AddTranslation(const Translation::Coeffs& coeffs) noexcept {
+    pos_scale_.coeffs().topRows<2>() += coeffs;
+}
+
+Trajectory::Chain::Translation::Coeffs Trajectory::Chain::Link::Collapse(const Translation::Coeffs& carry,
+                                                                         const CollapseMode mode) const noexcept {
+    Translation::Coeffs result;
+
+    const auto mask = [bits = std::to_underlying(mode)](const float val) noexcept {
+        return std::bit_cast<float>(std::bit_cast<uint32_t>(val) & bits);
+    };
+
+    result.col(0) = carry.col(0) + pos_scale_.constant().head<2>().unaryExpr(mask);
+    result.rightCols<2>() = Transform(carry.rightCols<2>() + pos_scale_.nonconstant().topRows<2>(),
+                                      pos_scale_.constant().tail<2>(), rot_.constant());
+
+    return result;
+}
+
+Eigen::AffineCompact2f Trajectory::Chain::Link::ComposeCurr(const Eigen::AffineCompact2f& node) const noexcept {
+    return Transform(node, pos_scale_.constant(), rot_.constant());
+}
+
+template <bool HasRotation, size_t Extent>
+Eigen::AffineCompact2f Trajectory::Chain::FromCurr(const std::span<const Link, Extent> links,
+                                                   const float t) const noexcept {
+    auto node = to_base_;
+
+    const auto apply = [&](const Link& link) noexcept {
+        auto vals = link.pos_scale().Evaluate(t);
+        vals.tail<2>() = vals.tail<2>().cwiseMax(kEpsilon);
+
+        if constexpr (HasRotation) {
+            node = Transform(node, vals, link.rot().Evaluate(t));
+        } else {
+            node.pretranslate(vals.head<2>()).prescale(vals.tail<2>());
         }
-        node.pretranslate(chain.offset.Evaluate(t));
+    };
 
-        output[i] = {
-            {
-                {node(0, 0), node(0, 1), node(0, 2)},
-                {node(1, 0), node(1, 1), node(1, 2)},
-            },
-        };
+    if constexpr (Extent == 1uz) {
+        apply(*links.data());
+    } else {
+        for (const auto& link : links) {
+            apply(link);
+        }
     }
+
+    node.pretranslate(translation_.Evaluate(t));
+
+    return node;
+}
+
+template <bool HasRotation, size_t Extent>
+Eigen::AffineCompact2f Trajectory::Chain::ToCurr(const std::span<const Link, Extent> links,
+                                                 const float t) const noexcept {
+    return FromCurr<HasRotation>(links, t).inverse();
+}
+
+Sweep Trajectory::Measure(const Exposure exposure, const int samples) const noexcept {
+    using Corners = Eigen::Array<float, 2, 4, Eigen::RowMajor>;
+
+    if (chain_.IsTranslationOnly()) {
+        return MeasureTranslation(chain_.translation(), dims_, exposure);
+    }
+
+    const auto count = static_cast<size_t>(samples);
+    const float step = exposure.span / static_cast<float>(count);
+
+    return chain_.Dispatch([&]<bool HasRotation>(const auto links) noexcept -> Sweep {
+        const auto corners = [this, links](const float t) noexcept -> Corners {
+            const auto node = chain_.ToCurr<HasRotation>(links, t);
+            const Eigen::Vector2f p0 = node.translation();
+            const Eigen::Vector2f p1 = p0 + (node.linear().col(0) * dims_.x());
+            const Eigen::Vector2f v = node.linear().col(1) * dims_.y();
+            const Eigen::Vector2f p2 = p0 + v;
+            const Eigen::Vector2f p3 = p1 + v;
+
+            return Corners{
+                {p0.x(), p1.x(), p2.x(), p3.x()},
+                {p0.y(), p1.y(), p2.y(), p3.y()},
+            };
+        };
+
+        Corners points = corners(exposure.st);
+        Corners lower = points;
+        Corners upper = points;
+        Eigen::Array<float, 1, 4> lengths = Eigen::Array<float, 1, 4>::Zero();
+
+        for (size_t i = 1uz; i <= count; ++i) {
+            const Corners next = corners(exposure.st + (step * static_cast<float>(i)));
+            lower = lower.min(next);
+            upper = upper.max(next);
+
+            const Corners diff = next - points;
+            lengths += (diff.row(0).square() + diff.row(1).square()).sqrt();
+            points = next;
+        }
+
+        return MakeSweep(
+            {lower.rowwise().minCoeff().min(0.0f).matrix(), upper.rowwise().maxCoeff().max(dims_.array()).matrix()},
+            lengths.maxCoeff());
+    });
+}
+
+void Trajectory::Sample(const Exposure exposure, const std::span<Float2x3> output) const noexcept {
+    static_assert(Eigen::AffineCompact2f::MatrixType::IsRowMajor == 0);
+
+    const float step = exposure.span / static_cast<float>(output.size());
+    const float st = exposure.st + (0.5f * step);
+
+    if (chain_.IsTranslationOnly()) {
+        const auto& translation = chain_.translation();
+
+        for (size_t i = 0uz; i < output.size(); ++i) {
+            const auto delta = translation.Evaluate<false>(st + (static_cast<float>(i) * step));
+            output[i] = {1.0f, 0.0f, 0.0f, 1.0f, delta.x(), delta.y()};
+        }
+
+        return;
+    }
+
+    chain_.Dispatch([&]<bool HasRotation>(const auto links) noexcept {
+        for (size_t i = 0uz; i < output.size(); ++i) {
+            const auto node = chain_.FromCurr<HasRotation>(links, st + (static_cast<float>(i) * step));
+            std::ranges::copy_n(node.data(), node.matrix().size(), output[i].begin());
+        }
+    });
 }
 }  // namespace blur::object::motion

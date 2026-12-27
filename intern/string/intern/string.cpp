@@ -20,18 +20,25 @@ namespace {
         return std::unexpected(std::make_error_code(std::errc::value_too_large));
     }
 
+    const auto* const src = str.data();
     const int size_in = static_cast<int>(str.size());
-    // NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage)
-    const int size_out = MultiByteToWideChar(code_page, MB_ERR_INVALID_CHARS, str.data(), size_in, nullptr, 0);
-
+    const int size_out = MultiByteToWideChar(code_page, MB_ERR_INVALID_CHARS, src, size_in, nullptr, 0);
     if (size_out == 0) {
         return std::unexpected(std::error_code{static_cast<int>(GetLastError()), std::system_category()});
     }
 
-    utf16::String result(size_out, L'\0');
-    // NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage)
-    if (MultiByteToWideChar(code_page, MB_ERR_INVALID_CHARS, str.data(), size_in, result.data(), size_out) == 0) {
-        return std::unexpected(std::error_code{static_cast<int>(GetLastError()), std::system_category()});
+    utf16::String result;
+    DWORD error = ERROR_SUCCESS;
+    result.resize_and_overwrite(size_out, [&](wchar_t* const dst, const std::size_t size) noexcept {
+        const int len = MultiByteToWideChar(code_page, MB_ERR_INVALID_CHARS, src, size_in, dst, static_cast<int>(size));
+        if (len == 0) {
+            error = GetLastError();
+        }
+
+        return len;
+    });
+    if (result.empty()) {
+        return std::unexpected(std::error_code{static_cast<int>(error), std::system_category()});
     }
 
     return result;
@@ -54,18 +61,26 @@ namespace {
     }
 
     const DWORD flags = code_page == CP_UTF8 ? WC_ERR_INVALID_CHARS : 0;
+    const auto* const src = str.data();
     const int size_in = static_cast<int>(str.size());
-    // NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage)
-    const int size_out = WideCharToMultiByte(code_page, flags, str.data(), size_in, nullptr, 0, nullptr, nullptr);
-
+    const int size_out = WideCharToMultiByte(code_page, flags, src, size_in, nullptr, 0, nullptr, nullptr);
     if (size_out == 0) {
         return std::unexpected(std::error_code{static_cast<int>(GetLastError()), std::system_category()});
     }
 
-    std::string result(size_out, '\0');
-    // NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage)
-    if (WideCharToMultiByte(code_page, flags, str.data(), size_in, result.data(), size_out, nullptr, nullptr) == 0) {
-        return std::unexpected(std::error_code{static_cast<int>(GetLastError()), std::system_category()});
+    std::string result;
+    DWORD error = ERROR_SUCCESS;
+    result.resize_and_overwrite(size_out, [&](char* const dst, const std::size_t size) noexcept {
+        const int len =
+            WideCharToMultiByte(code_page, flags, src, size_in, dst, static_cast<int>(size), nullptr, nullptr);
+        if (len == 0) {
+            error = GetLastError();
+        }
+
+        return len;
+    });
+    if (result.empty()) {
+        return std::unexpected(std::error_code{static_cast<int>(error), std::system_category()});
     }
 
     return result;
@@ -91,7 +106,7 @@ std::expected<utf8::String, std::error_code> ToUtf8(const View str) noexcept {
         return std::unexpected(u16.error());
     }
 
-    return blur::string::ToUtf8(*u16);
+    return string::ToUtf8(*u16);
 }
 }  // namespace acp
 }  // namespace blur::string

@@ -27,10 +27,8 @@ template <typename T>
     }
 
     T result{};
-
     const char* const last = std::to_address(str.end());
     const auto [ptr, ec] = std::from_chars(std::to_address(str.begin()), last, result);
-
     if (ec != std::errc{}) {
         return std::unexpected(std::make_error_code(ec));
     }
@@ -53,10 +51,8 @@ template <typename T>
     }
 
     T result{};
-
     const char* const last = std::to_address(str.end());
     const auto [ptr, ec] = std::from_chars(std::to_address(str.begin()), last, result, base);
-
     if (ec != std::errc{}) {
         return std::unexpected(std::make_error_code(ec));
     }

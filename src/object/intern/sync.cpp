@@ -1,19 +1,9 @@
-module;
-
-#include <windows.h>
-
-#include <cstddef>  // IWYU pragma: keep
-#include <cstdint>  // IWYU pragma: keep
-
-#include <Eigen/Geometry>
-
-#include <filter2.h>
-#include <plugin2.h>
-
 module blur.object;
 
 import std;
 
+import blur.aviutl;
+import blur.eigen;
 import blur.math;
 
 import :frame;
@@ -39,6 +29,8 @@ class ErrorCategory final : public std::error_category {
 
 constinit const ErrorCategory kErrorCategory{};
 
+constexpr float kEpsilon = Eigen::NumTraits<float>::dummy_precision();
+
 [[nodiscard]] frame::Camera ComputeCamera(const FILTER_PROC_VIDEO* const ctx) noexcept {
     switch (ctx->get_camera_mode()) {
         case CAMERA_MODE::OFF:
@@ -50,13 +42,12 @@ constinit const ErrorCategory kErrorCategory{};
     }
 
     CAMERA_PARAM param{};
-    if (!ctx->get_camera_param(&param, sizeof(param)) || param.distance <= 0.0f) {
+    if (!ctx->get_camera_param(&param, sizeof(param)) || !(param.distance > 0.0f)) {
         return {.view = frame::Camera::View::kNone};
     }
 
     const auto normalize = [](Eigen::Vector3f& v) noexcept {
         const float len = v.norm();
-
         if (!std::isfinite(len) || len <= kEpsilon) {
             return false;
         }
@@ -74,7 +65,7 @@ constinit const ErrorCategory kErrorCategory{};
     }
 
     const float depth = -forward.dot(pos);
-    if (!std::isfinite(depth) || depth <= kEpsilon) {
+    if (!(depth > kEpsilon)) {
         return {.view = frame::Camera::View::kNone};
     }
 
@@ -84,18 +75,20 @@ constinit const ErrorCategory kErrorCategory{};
     }
 
     const Eigen::Vector3f down = forward.cross(right);
+
     Eigen::Vector2f proj_x_axis{right.x(), down.x()};
     Eigen::Vector2f proj_origin{-right.dot(pos), -down.dot(pos)};
+
     const float tilt = param.angle / 360.0f;
     if (tilt != 0.0f) {
-        const Eigen::Matrix2f roll = blur::math::SinCos(tilt).ToMatrix();
+        const Eigen::Matrix2f roll = math::SinCos(tilt).ToMatrix();
         proj_x_axis = roll * proj_x_axis;
         proj_origin = roll * proj_origin;
     }
 
     const float scale = param.distance / depth;
     proj_origin *= scale;
-    if (!std::isfinite(scale) || scale <= 0.0f || !proj_origin.allFinite()) {
+    if (!(scale > 0.0f) || !proj_origin.allFinite()) {
         return {.view = frame::Camera::View::kNone};
     }
 
@@ -104,7 +97,7 @@ constinit const ErrorCategory kErrorCategory{};
             {
                 .pos = proj_origin,
                 .scale = Eigen::Vector2f::Constant(scale),
-                .rot = proj_x_axis.squaredNorm() > (kEpsilon * kEpsilon) ? blur::math::Atan2(proj_x_axis) : tilt,
+                .rot = proj_x_axis.squaredNorm() > (kEpsilon * kEpsilon) ? math::Atan2(proj_x_axis) : tilt,
             },
         .view = frame::Camera::View::kCamera,
     };
@@ -115,6 +108,7 @@ std::error_code make_error_code(const Error error) noexcept { return {static_cas
 
 frame::Snapshot Sampler::Capture(const FILTER_PROC_VIDEO* const ctx) noexcept {
     const auto& param = *ctx->param;
+
     return frame::Snapshot(std::clamp(ctx->object->time, 0.0, ctx->object->time_total),
                            {
                                .pivot = Eigen::Vector2f(param.cx, param.cy),
@@ -126,5 +120,40 @@ frame::Snapshot Sampler::Capture(const FILTER_PROC_VIDEO* const ctx) noexcept {
                                    },
                            },
                            ComputeCamera(ctx));
+}
+
+frame::Transform Sampler::ReadEmpty(const EFFECT_HANDLE& fx, const double frame, const EDIT_SECTION& edit) noexcept {
+    frame::Transform result{};
+    double v = 0.0;
+
+    if (edit.get_effect_track_value(fx, L"X", frame, &v)) {
+        result.pos.x() = -NumericCast<float>(v);
+    } else {
+        aviutl::logger::Warn(L"failed to get 'X' from 'グループ制御'; assuming 0");
+    }
+
+    if (edit.get_effect_track_value(fx, L"Y", frame, &v)) {
+        result.pos.y() = -NumericCast<float>(v);
+    } else {
+        aviutl::logger::Warn(L"failed to get 'Y' from 'グループ制御'; assuming 0");
+    }
+
+    if (edit.get_effect_track_value(fx, L"拡大率", frame, &v)) {
+        if (v < 0.0) {
+            aviutl::logger::Warn(L"negative scale is unsupported; clamping");
+        }
+
+        result.scale = Eigen::Vector2f::Constant(1.0f / std::max(NumericCast<float>(v) * 0.01f, kEpsilon));
+    } else {
+        aviutl::logger::Warn(L"failed to get '拡大率' from 'グループ制御'; assuming 100");
+    }
+
+    if (edit.get_effect_track_value(fx, L"Z軸回転", frame, &v)) {
+        result.rot = -NumericCast<float>(v) / 360.0f;
+    } else {
+        aviutl::logger::Warn(L"failed to get 'Z軸回転' from 'グループ制御'; assuming 0");
+    }
+
+    return result;
 }
 }  // namespace blur::object::sync

@@ -1,16 +1,12 @@
-#pragma pack_matrix(row_major)
-
-typedef float3 Float2x3[2];
-
 static const float kEpsilon = 1.0e-5;
 static const float3 kBT709 = float3(0.2126, 0.7152, 0.0722);
 
 Texture2D target_image : register(t0);
 Texture2D map : register(t1);
-StructuredBuffer<Float2x3> trajectory : register(t2);
+StructuredBuffer<float2x3> trajectory : register(t2);
 SamplerState linear_sampler : register(s0);
+
 cbuffer params : register(b0) {
-    float2x3 transform;
     float2 origin;
     float2 texel;
     float2 mix;
@@ -62,20 +58,18 @@ inline float4 Tint(float4 color, float t) {
     return color;
 }
 
-float4 main(float4 pos : SV_Position) : SV_Target {
+float4 main(float4 pos: SV_Position) : SV_Target {
     const float dither = hash(pos.xy, seed.xx);
 
     pos.xyz = float3(pos.xy + origin, 1.0);
 
     const float4 dry = Sample(pos.xy) * mix.x;
 
-    pos.xy = float2(dot(transform[0], pos.xyz), dot(transform[1], pos.xyz));
-
     float4 wet = float4(0.0, 0.0, 0.0, 0.0);
     float norm = 0.0;
 
     for (int i = 0; i < samples; ++i) {
-        const Float2x3 node = trajectory[i];
+        const float2x3 node = trajectory[i];
         const float t = (float(i) + 0.5) * rcp(float(samples));
         const float weight = smoothstep(0.0, falloff.x, t) * smoothstep(0.0, falloff.y, 1.0 - t);
 

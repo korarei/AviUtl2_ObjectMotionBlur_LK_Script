@@ -1,32 +1,19 @@
-module;
-
-#include <Eigen/Core>
-
 module blur.object:frame;
 
 import std.compat;
 
 import blur.container;
+import blur.eigen;
 
 namespace blur::object::cache {
 class Instance;
 }
 
 namespace blur::object::sync {
-struct Sampler;
+class Sampler;
 }
 
 namespace blur::object::frame {
-constexpr size_t kFixedEmptyCapacity = 5uz;
-
-template <size_t N>
-concept FixedExtent = N > 0uz && N != std::dynamic_extent;
-
-template <typename Fn, typename Series>
-concept Consumer = requires(const Fn& fn, const Series& series) {
-    { std::invoke(fn, series) } noexcept -> std::same_as<void>;
-};
-
 enum class Order : uint8_t {
     kForward = 0u,
     kReverse,
@@ -64,19 +51,22 @@ class Snapshot {
   public:
     Snapshot() noexcept = default;
 
-    [[nodiscard]] double time() const noexcept { return time_; }
-    [[nodiscard]] const Offset& offset() const noexcept { return offset_; }
-    [[nodiscard]] const Camera& camera() const noexcept { return camera_; }
+    // NOLINTBEGIN(readability-redundant-inline-specifier)
+    [[nodiscard]] inline double time() const noexcept { return time_; }
+    [[nodiscard]] inline const Offset& offset() const noexcept { return offset_; }
+    [[nodiscard]] inline const Camera& camera() const noexcept { return camera_; }
 
-    [[nodiscard]] bool IsAvailable() const noexcept { return time_ >= 0.0; }
+    [[nodiscard]] inline bool IsAvailable() const noexcept { return time_ >= 0.0; }
+    // NOLINTEND(readability-redundant-inline-specifier)
 
     bool operator==(const Snapshot&) const noexcept = default;
 
   private:
     friend class cache::Instance;
-    friend struct sync::Sampler;
+    friend class sync::Sampler;
 
-    Snapshot(const double time, Offset offset, Camera camera) noexcept
+    // NOLINTNEXTLINE(readability-redundant-inline-specifier)
+    inline Snapshot(const double time, Offset offset, Camera camera) noexcept
         : time_(time), offset_(std::move(offset)), camera_(std::move(camera)) {}
 
     double time_ = -1.0;
@@ -84,57 +74,99 @@ class Snapshot {
     Camera camera_{};
 };
 
-template <typename Fn, typename T, size_t Curr, size_t N>
-concept StencilCase = requires(const Fn& fn) {
-    {
-        fn.template operator()<Curr>(std::declval<std::span<const Snapshot, N>>())
-    } noexcept -> std::same_as<std::expected<T, std::error_code>>;
-};
-
-template <typename Fn, typename T>
-concept StencilHandler = StencilCase<Fn, T, 0uz, 1uz> && StencilCase<Fn, T, 0uz, 2uz> && StencilCase<Fn, T, 1uz, 2uz> &&
-                         StencilCase<Fn, T, 0uz, 3uz> && StencilCase<Fn, T, 1uz, 3uz> && StencilCase<Fn, T, 2uz, 3uz>;
-
 class Stencil {
+  private:
+    struct Key {
+        explicit Key() noexcept = default;
+    };
+
+    template <typename Fn, typename T, size_t Curr, size_t N>
+    static constexpr bool kIsCase = requires(const Fn& fn, const std::span<const Snapshot, N> frames) {
+        { fn.template operator()<Curr>(frames) } noexcept -> std::same_as<std::expected<T, std::error_code>>;
+    };
+
+    template <typename Fn, typename T>
+    static constexpr bool kIsHandler = kIsCase<Fn, T, 0uz, 2uz> && kIsCase<Fn, T, 1uz, 2uz> &&
+                                       kIsCase<Fn, T, 0uz, 3uz> && kIsCase<Fn, T, 1uz, 3uz> && kIsCase<Fn, T, 2uz, 3uz>;
+
   public:
-    template <typename T, StencilHandler<T> Fn>
+    // NOLINTBEGIN(readability-redundant-inline-specifier)
+    explicit inline Stencil(Key /*key*/, const size_t curr) noexcept : curr_(curr) {}
+
+    [[nodiscard]] inline size_t size() const noexcept { return size_; }
+    // NOLINTEND(readability-redundant-inline-specifier)
+
+    template <typename T, typename Fn>
+        requires kIsHandler<Fn, T>
     [[nodiscard]] std::expected<T, std::error_code> Dispatch(const Fn& fn) const noexcept {
-        if (curr_ == 2uz) {
-            if (!frames_[1].IsAvailable()) {
-                return fn.template operator()<0uz>(frames_.last<1uz>());
+        switch (size()) {
+            case 2uz: {
+                const std::span<const Snapshot, 2uz> frames{std::span{frames_}.subspan(st_, size())};
+
+                if (curr_ == 0uz) {
+                    return fn.template operator()<0uz>(frames);
+                }
+
+                return fn.template operator()<1uz>(frames);
             }
-            if (!frames_[0].IsAvailable()) {
-                return fn.template operator()<1uz>(frames_.last<2uz>());
+            case 3uz: {
+                const std::span<const Snapshot, 3uz> frames{frames_};
+
+                switch (curr_) {
+                    case 0uz:
+                        return fn.template operator()<0uz>(frames);
+                    case 1uz:
+                        return fn.template operator()<1uz>(frames);
+                    case 2uz:
+                        return fn.template operator()<2uz>(frames);
+                    default:
+                        break;
+                }
+                break;
             }
-            return fn.template operator()<2uz>(frames_.first<3uz>());
+            default:
+                break;
         }
 
-        const auto head = [this, &fn]<size_t Curr> noexcept {
-            if (!frames_[1uz - Curr].IsAvailable()) {
-                return fn.template operator()<0uz>(frames_.subspan<Curr, 1uz>());
-            }
-            if (frames_.size() == 3uz && frames_[2].IsAvailable()) {
-                return fn.template operator()<Curr>(frames_.first<3uz>());
-            }
-            return fn.template operator()<Curr>(frames_.first<2uz>());
-        };
-
-        return curr_ == 0uz ? head.template operator()<0uz>() : head.template operator()<1uz>();
+        return std::unexpected(std::make_error_code(std::errc::invalid_argument));
     }
 
   private:
     friend class cache::Instance;
 
-    Stencil(const std::span<const Snapshot> frames, const size_t idx) noexcept
-        : curr_(std::min(idx, 2uz)), frames_(frames.subspan(idx - curr_, std::min(frames.size(), 3uz))) {}
+    // NOLINTNEXTLINE(readability-redundant-inline-specifier)
+    inline void Select() noexcept {
+        if (curr_ == 2uz) {
+            if (!frames_[1].IsAvailable()) {
+                curr_ = 0uz;
+                size_ = 1uz;
+            } else if (!frames_[0].IsAvailable()) {
+                st_ = 1uz;
+                curr_ = 1uz;
+                size_ = 2uz;
+            }
+
+            return;
+        }
+
+        if (!frames_[1uz - curr_].IsAvailable()) {
+            curr_ = 0uz;
+            size_ = 1uz;
+        } else if (!frames_[2].IsAvailable()) {
+            size_ = 2uz;
+        }
+    }
 
     size_t curr_;
-    std::span<const Snapshot> frames_;
+    size_t size_ = 3uz;
+    size_t st_ = 0uz;
+    std::array<Snapshot, 3> frames_;
 };
 
 template <size_t N>
-    requires FixedExtent<N>
+    requires container::FixedExtent<N>
 class Sample {
+  private:
     struct Key {
         explicit Key() noexcept = default;
     };
@@ -142,11 +174,14 @@ class Sample {
   public:
     using Series = std::array<Transform, N>;
 
-    explicit Sample([[maybe_unused]] const Key key) noexcept {}
+    explicit Sample(Key /*key*/) noexcept {}
+
     Sample(const Sample&) = delete;
     Sample& operator=(const Sample&) = delete;
+
     Sample(Sample&&) noexcept = default;
     Sample& operator=(Sample&&) noexcept = default;
+
     ~Sample() noexcept = default;
 
     [[nodiscard]] const std::array<Eigen::Vector2f, N>& pivot() const noexcept { return pivot_; }
@@ -155,8 +190,10 @@ class Sample {
         return 1uz + empties_.size() + static_cast<size_t>(camera_.has_value());
     }
 
-    template <Order Ord = Order::kForward, Consumer<Series> Fn>
-        requires(Ord == Order::kForward || Ord == Order::kReverse)
+    template <Order Ord = Order::kForward, typename Fn>
+        requires(Ord == Order::kForward || Ord == Order::kReverse) && requires(const Fn& fn, const Series& series) {
+            { std::invoke(fn, series) } noexcept -> std::same_as<void>;
+        }
     void ForEach(const Fn& fn) const noexcept {
         const auto camera = [this, &fn] noexcept {
             if (camera_.has_value()) {
@@ -166,23 +203,41 @@ class Sample {
 
         if constexpr (Ord == Order::kForward) {
             std::invoke(fn, target_);
-            empties_.template ForEach<container::Order::kForward>(fn);
+
+            for (const auto& series : empties_) {
+                std::invoke(fn, series);
+            }
+
             camera();
         } else {
             camera();
-            empties_.template ForEach<container::Order::kReverse>(fn);
+
+            for (const auto& series : empties_ | std::views::reverse) {
+                std::invoke(fn, series);
+            }
+
             std::invoke(fn, target_);
         }
     }
 
   private:
-    friend struct sync::Sampler;
+    friend class sync::Sampler;
 
-    using Empties = container::hybrid::Buffer<Series, kFixedEmptyCapacity>;
+    [[nodiscard]] std::error_code StoreEmpty(const size_t depth, const size_t idx, const Transform& val) noexcept {
+        if (depth == empties_.size()) {
+            if (const auto result = empties_.EmplaceBack(); !result.has_value()) {
+                return result.error();
+            }
+        }
 
-    std::array<Eigen::Vector2f, N> pivot_{};
+        empties_[depth][idx] = val;
+
+        return {};
+    }
+
+    container::small::Vector<Series, 5uz> empties_;
     std::optional<Series> camera_;
-    Empties empties_;
     Series target_{};
+    std::array<Eigen::Vector2f, N> pivot_{};
 };
 }  // namespace blur::object::frame

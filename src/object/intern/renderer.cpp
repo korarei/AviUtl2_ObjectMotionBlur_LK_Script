@@ -19,8 +19,8 @@ namespace {
 using Microsoft::WRL::ComPtr;
 
 namespace d3d {
-using blur::error::direct3d::Error;
-using blur::error::direct3d::ToErrorCode;
+using error::direct3d::Error;
+using error::direct3d::ToErrorCode;
 
 std::mutex mutex;
 
@@ -75,6 +75,7 @@ void Release() {
             Release();
             return d3d::ToErrorCode(hr, fallback);
         }
+
         return {};
     };
 
@@ -85,6 +86,7 @@ void Release() {
             .StencilPassOp = D3D11_STENCIL_OP_KEEP,
             .StencilFunc = D3D11_COMPARISON_ALWAYS,
         };
+
         constexpr D3D11_DEPTH_STENCIL_DESC desc{
             .DepthEnable = FALSE,
             .DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO,
@@ -157,10 +159,8 @@ std::error_code Context::Draw(const Target& target, const Parameter& param) cons
 
     {
         D3D11_MAPPED_SUBRESOURCE mapped{};
-
-        if (const HRESULT result = d3d::ctx->Map(d3d::cb.Get(), 0u, D3D11_MAP_WRITE_DISCARD, 0u, &mapped);
-            FAILED(result)) {
-            return d3d::ToErrorCode(result, d3d::Error::kMapBufferFailed);
+        if (const HRESULT hr = d3d::ctx->Map(d3d::cb.Get(), 0u, D3D11_MAP_WRITE_DISCARD, 0u, &mapped); FAILED(hr)) {
+            return d3d::ToErrorCode(hr, d3d::Error::kMapBufferFailed);
         }
 
         std::memcpy(mapped.pData, &param, sizeof(param));
@@ -171,10 +171,9 @@ std::error_code Context::Draw(const Target& target, const Parameter& param) cons
 
     if (target.trajectory.size() <= d3d::trajectory.capacity) {
         D3D11_MAPPED_SUBRESOURCE mapped{};
-
-        if (const HRESULT result = d3d::ctx->Map(d3d::trajectory.buf.Get(), 0u, D3D11_MAP_WRITE_DISCARD, 0u, &mapped);
-            FAILED(result)) {
-            return d3d::ToErrorCode(result, d3d::Error::kMapBufferFailed);
+        if (const HRESULT hr = d3d::ctx->Map(d3d::trajectory.buf.Get(), 0u, D3D11_MAP_WRITE_DISCARD, 0u, &mapped);
+            FAILED(hr)) {
+            return d3d::ToErrorCode(hr, d3d::Error::kMapBufferFailed);
         }
 
         std::memcpy(mapped.pData, target.trajectory.data(), target.trajectory.size() * sizeof(Float2x3));
@@ -196,13 +195,13 @@ std::error_code Context::Draw(const Target& target, const Parameter& param) cons
         };
 
         ComPtr<ID3D11Buffer> buf;
-        if (const HRESULT result = d3d::device->CreateBuffer(&desc, &data, &buf); FAILED(result)) {
-            return d3d::ToErrorCode(result, d3d::Error::kCreateBufferFailed);
+        if (const HRESULT hr = d3d::device->CreateBuffer(&desc, &data, &buf); FAILED(hr)) {
+            return d3d::ToErrorCode(hr, d3d::Error::kCreateBufferFailed);
         }
 
         ComPtr<ID3D11ShaderResourceView> srv;
-        if (const HRESULT result = d3d::device->CreateShaderResourceView(buf.Get(), nullptr, &srv); FAILED(result)) {
-            return d3d::ToErrorCode(result, d3d::Error::kCreateShaderResourceViewFailed);
+        if (const HRESULT hr = d3d::device->CreateShaderResourceView(buf.Get(), nullptr, &srv); FAILED(hr)) {
+            return d3d::ToErrorCode(hr, d3d::Error::kCreateShaderResourceViewFailed);
         }
 
         d3d::trajectory.buf = std::move(buf);
@@ -211,20 +210,20 @@ std::error_code Context::Draw(const Target& target, const Parameter& param) cons
     }
 
     ComPtr<ID3D11ShaderResourceView> img_srv;
-    if (const HRESULT result = d3d::device->CreateShaderResourceView(target.image, nullptr, &img_srv); FAILED(result)) {
-        return d3d::ToErrorCode(result, d3d::Error::kCreateShaderResourceViewFailed);
+    if (const HRESULT hr = d3d::device->CreateShaderResourceView(target.image, nullptr, &img_srv); FAILED(hr)) {
+        return d3d::ToErrorCode(hr, d3d::Error::kCreateShaderResourceViewFailed);
     }
 
     ComPtr<ID3D11ShaderResourceView> map_srv;
-    if (const HRESULT result = d3d::device->CreateShaderResourceView(target.map, nullptr, &map_srv); FAILED(result)) {
-        return d3d::ToErrorCode(result, d3d::Error::kCreateShaderResourceViewFailed);
+    if (const HRESULT hr = d3d::device->CreateShaderResourceView(target.map, nullptr, &map_srv); FAILED(hr)) {
+        return d3d::ToErrorCode(hr, d3d::Error::kCreateShaderResourceViewFailed);
     }
 
     ID3D11ShaderResourceView* const inputs[] = {img_srv.Get(), map_srv.Get(), d3d::trajectory.srv.Get()};
 
     ComPtr<ID3D11RenderTargetView> rtv;
-    if (const HRESULT result = d3d::device->CreateRenderTargetView(dst_, nullptr, &rtv); FAILED(result)) {
-        return d3d::ToErrorCode(result, d3d::Error::kCreateRenderTargetViewFailed);
+    if (const HRESULT hr = d3d::device->CreateRenderTargetView(dst_, nullptr, &rtv); FAILED(hr)) {
+        return d3d::ToErrorCode(hr, d3d::Error::kCreateRenderTargetViewFailed);
     }
 
     D3D11_TEXTURE2D_DESC desc{};
@@ -255,8 +254,6 @@ std::error_code Context::Draw(const Target& target, const Parameter& param) cons
     return {};
 }
 
-[[nodiscard]] Context CreateContext(ID3D11Texture2D* const dst) { return Context(dst); }
-
 std::error_code Render(ID3D11Texture2D* const dst, const FunctionRef callback) {
     const std::scoped_lock lock(d3d::mutex);
 
@@ -276,7 +273,7 @@ std::error_code Render(ID3D11Texture2D* const dst, const FunctionRef callback) {
 
     d3d::ctx->VSSetShader(d3d::vs.Get(), nullptr, 0u);
 
-    if (const auto ec = callback(CreateContext(dst)); ec != std::error_code{}) {
+    if (const auto ec = callback(Context(dst)); ec != std::error_code{}) {
         Release();
         return ec;
     }

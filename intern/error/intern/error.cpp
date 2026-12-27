@@ -1,6 +1,6 @@
 module;
 
-#include <windows.h>
+#include <winerror.h>
 
 module blur.error;
 
@@ -98,12 +98,12 @@ constinit const ErrorCategory kErrorCategory{};
 
 std::error_code make_error_code(const Error error) noexcept { return {static_cast<int>(error), kErrorCategory}; }
 
-std::error_code ToErrorCode(const HRESULT result, const Error fallback) noexcept {
-    if (SUCCEEDED(result)) {
+std::error_code ToErrorCode(const HRESULT hr, const Error fallback) noexcept {
+    if (SUCCEEDED(hr)) {
         return {};
     }
 
-    switch (result) {
+    switch (hr) {
         case E_ABORT:
             return std::make_error_code(std::errc::operation_canceled);
         case E_ACCESSDENIED:

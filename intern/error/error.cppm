@@ -1,6 +1,6 @@
 module;
 
-#include <windows.h>
+#include <winerror.h>
 
 export module blur.error;
 
@@ -48,7 +48,7 @@ enum class Error : uint8_t {
 
 [[nodiscard]] std::error_code make_error_code(Error error) noexcept;
 
-[[nodiscard]] std::error_code ToErrorCode(HRESULT result, Error fallback) noexcept;
+[[nodiscard]] std::error_code ToErrorCode(HRESULT hr, Error fallback) noexcept;
 }  // namespace blur::error::direct3d
 
 export template <>

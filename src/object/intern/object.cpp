@@ -1,23 +1,12 @@
-module;
-
-#include <windows.h>
-
-#include <cstddef>  // IWYU pragma: keep
-#include <cstdint>  // IWYU pragma: keep
-
-#include <Eigen/Geometry>
-
-#include <filter2.h>
-#include <plugin2.h>
-
 module blur.object;
 
-import std;
+import std.compat;
 
 import blur.aviutl;
+import blur.eigen;
+import blur.error;
 
 import :cache;
-import :frame;
 import :motion;
 import :props;
 import :renderer;
@@ -25,25 +14,12 @@ import :sync;
 
 namespace blur::object {
 namespace {
-namespace aul = blur::aviutl;
-
-[[nodiscard]] std::expected<motion::Trajectory, std::error_code> BuildMotion(
-    const frame::Stencil& stencil, const FILTER_PROC_VIDEO* const ctx, const motion::Settings& settings) noexcept {
-    const auto pull = [ctx, &settings]<size_t Curr, size_t N>(const std::span<const frame::Snapshot, N> input) noexcept
-        -> std::expected<motion::Trajectory, std::error_code> {
-        const auto sample = sync::Sampler::Pull(input, ctx);
-        if (!sample.has_value()) {
-            return std::unexpected(sample.error());
-        }
-        return motion::BuildTrajectory<Curr>(*sample, settings);
-    };
-
-    return stencil.Dispatch<motion::Trajectory>(pull);
-}
+namespace aul = aviutl;
 
 bool Apply(FILTER_PROC_VIDEO* const ctx) {
-    const bool has_image = ctx->object->width > 0 && ctx->object->height > 0;
-    const bool should_blur = has_image && props::shutter::angle.value >= motion::kEpsilon;
+    const bool has_area = ctx->object->width > 0 && ctx->object->height > 0;
+    const bool should_blur = has_area && props::shutter::angle >= motion::kEpsilon;
+
     auto& instance = *static_cast<cache::Instance*>(ctx->userdata);
     const auto stencil = instance.Update(ctx);
     if (!stencil.has_value()) {
@@ -58,40 +34,60 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
             aul::logger::Warn(ec);
         }
 
-        return has_image;
+        return has_area;
     }
 
-    if (!should_blur) {
-        return has_image;
+    if (!should_blur || stencil->size() < 2uz) {
+        return has_area;
     }
 
-    const auto result = BuildMotion(*stencil, ctx,
-                                    {
-                                        .dims = Eigen::Vector2i(ctx->object->width, ctx->object->height).cast<float>(),
-                                        .smoothness = 0.5f,
-                                        .angle = static_cast<float>(props::shutter::angle.value),
-                                        .phase = static_cast<float>(props::shutter::phase.value),
-                                    });
-    if (!result.has_value()) {
-        aul::logger::Error(result.error());
+    const Eigen::Vector2f dims = Eigen::Vector2i(ctx->object->width, ctx->object->height).cast<float>();
+    const motion::Exposure exposure{
+        .st = static_cast<float>(props::shutter::phase) / 360.0f,
+        .span = static_cast<float>(props::shutter::angle) / 360.0f,
+    };
+
+    const auto trajectory = stencil->Dispatch<motion::Trajectory>(
+        [ctx, &dims]<size_t Curr>(auto frames) noexcept -> std::expected<motion::Trajectory, std::error_code> {
+            const auto sample = sync::Sampler::Pull(frames, ctx);
+            if (!sample.has_value()) {
+                return std::unexpected(sample.error());
+            }
+
+            return motion::Trajectory::Build<Curr>(*sample, dims, 0.5f);
+        });
+    if (!trajectory.has_value()) {
+        aul::logger::Error(trajectory.error());
         return false;
     }
-    const auto& trajectory = *result;
 
     const auto limit = aul::context::GetState() == aul::context::State::kRendering
-                           ? static_cast<int>(props::sampling::render::sample_limit.value)
-                           : static_cast<int>(props::sampling::viewport::sample_limit.value);
+                           ? static_cast<int>(props::sampling::render::sample_limit)
+                           : static_cast<int>(props::sampling::viewport::sample_limit);
 
-    const auto sweep = motion::MeasureSweep(trajectory, std::max(limit / 8, 2));
-    const int required_samples = static_cast<int>(std::clamp(std::ceil(sweep.max_path_length) + 1.0f, 2.0f, 65536.0f));
-
+    const auto sweep = trajectory->Measure(exposure, std::max(limit / 8, 2));
+    const int required_samples = static_cast<int>(std::clamp(std::ceil(sweep.max_path_len) + 1.0f, 2.0f, 65536.0f));
     const int32_t samples = std::clamp(limit, 2, required_samples);
+
+    thread_local std::vector<renderer::Float2x3> matrices;
+    try {
+        matrices.resize(samples);
+    } catch (const std::bad_alloc&) {
+        aul::logger::Error(std::make_error_code(std::errc::not_enough_memory));
+        return false;
+    } catch (const std::length_error&) {
+        aul::logger::Error(std::make_error_code(std::errc::value_too_large));
+        return false;
+    } catch (...) {
+        aul::logger::Error(make_error_code(error::generic::Error::kUnexpectedException));
+        return false;
+    }
 
     {
         Eigen::Vector2f origin;
         Eigen::Vector2f resolution;
 
-        if (props::resize.value) {
+        if (props::resize) {
             const auto size = sweep.bounds.sizes().array().ceil();
             if (!size.allFinite() || !sweep.bounds.min().allFinite()) {
                 aul::logger::Error(L"non-finite image bounds");
@@ -108,10 +104,10 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
                 origin = sweep.bounds.min();
             }
 
-            Eigen::Map<Eigen::Vector2f>(&ctx->param->cx) -= origin + (resolution - trajectory.dims) * 0.5f;
+            Eigen::Map<Eigen::Vector2f>(&ctx->param->cx) -= origin + (resolution - dims) * 0.5f;
         } else {
             origin = Eigen::Vector2f::Zero();
-            resolution = trajectory.dims;
+            resolution = dims;
         }
 
         if (!ctx->copy_image_resource(L"resource:image", nullptr)) {
@@ -124,11 +120,10 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
         {
             static constexpr PIXEL_RGBA clear{0, 0, 0, 0};
 
-            if (props::tint::source::value == 1) {
-                const std::wstring_view path{props::tint::image::file.value};
-
+            if (props::tint::source == 1) {
+                const std::wstring_view path{props::tint::image::file};
                 if (!path.empty()) {
-                    if (!ctx->edit->is_support_media_file(props::tint::image::file.value, false)) {
+                    if (!ctx->edit->is_support_media_file(props::tint::image::file, false)) {
                         aul::logger::Error(std::format(L"unsupported image file format: '{}'", path));
                         return false;
                     }
@@ -141,12 +136,11 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
                 } else {
                     ctx->create_image_resource(L"resource:map", &clear, 1, 1);
                 }
-            } else if (props::tint::source::value == 2) {
-                int map_layer = static_cast<int>(props::tint::layer::index.value);
-                if (props::layer_reference::value == 1) {
+            } else if (props::tint::source == 2) {
+                int map_layer = static_cast<int>(props::tint::layer::index);
+                if (props::layer_reference == 1) {
                     map_layer += ctx->object->effect_layer + 1;
                 }
-
                 --map_layer;
 
                 if (map_layer < 0 || map_layer == ctx->object->layer) {
@@ -170,15 +164,12 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
         auto* const dst = ctx->get_image_texture2d();
         auto* const img = ctx->get_image_resource_texture2d(L"resource:image");
         auto* const map = ctx->get_image_resource_texture2d(L"resource:map");
-
         if (img == nullptr || dst == nullptr || map == nullptr) {
             aul::logger::Error(L"failed to get 'ID3D11Texture2D' pointers");
             return false;
         }
 
-        thread_local std::vector<renderer::Float2x3> matrices;
-        matrices.resize(samples);
-        motion::SampleTransforms(trajectory, matrices);
+        trajectory->Sample(exposure, matrices);
 
         int map_w = 0;
         {
@@ -186,8 +177,8 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
             ctx->get_image_resource_size(L"resource:map", &map_w, &map_h);
         }
 
-        const float mix = std::clamp(static_cast<float>(props::compositing::mix.value) * 0.01f, 0.0f, 1.0f) * 2.0f;
-        const float falloff = std::clamp(static_cast<float>(props::shutter::falloff::amount.value) * 0.01f, 0.0f, 1.0f);
+        const float mix = std::clamp(static_cast<float>(props::compositing::mix) * 0.01f, 0.0f, 1.0f) * 2.0f;
+        const float falloff = std::clamp(static_cast<float>(props::shutter::falloff::amount) * 0.01f, 0.0f, 1.0f);
         const float edge = std::max(falloff, motion::kEpsilon);
 
         const renderer::Target target{
@@ -197,20 +188,6 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
         };
 
         const renderer::Parameter param{
-            .transform =
-                {
-
-                    {
-                        trajectory.pose(0, 0),
-                        trajectory.pose(0, 1),
-                        trajectory.pose(0, 2),
-                    },
-                    {
-                        trajectory.pose(1, 0),
-                        trajectory.pose(1, 1),
-                        trajectory.pose(1, 2),
-                    },
-                },
             .origin =
                 {
                     origin.x(),
@@ -218,8 +195,8 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
                 },
             .texel =
                 {
-                    1.0f / trajectory.dims.x(),
-                    1.0f / trajectory.dims.y(),
+                    1.0f / dims.x(),
+                    1.0f / dims.y(),
                 },
             .mix =
                 {
@@ -228,12 +205,12 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
                 },
             .falloff =
                 {
-                    props::shutter::falloff::edge::value == 0 ? motion::kEpsilon : edge,
-                    props::shutter::falloff::edge::value == 1 ? motion::kEpsilon : edge,
+                    props::shutter::falloff::edge == 0 ? motion::kEpsilon : edge,
+                    props::shutter::falloff::edge == 1 ? motion::kEpsilon : edge,
                 },
             .samples = samples,
             .map_inset = 0.5f / static_cast<float>(map_w),
-            .alpha_mode = static_cast<float>(props::compositing::alpha_mode::value),
+            .alpha_mode = static_cast<float>(props::compositing::alpha_mode),
             .seed = static_cast<float>(resolution.x() * resolution.y()),
         };
 
@@ -246,32 +223,32 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
         }
     }
 
-    if (props::diagnostics.value) {
-        const auto memory = instance.EstimateMemory(ctx->object->index);
-
-        aul::logger::Info(
-            std::format(L"\n"
-                        L"Effect ID       : {}\n"
-                        L"Index           : {}\n"
-                        L"Required Samples: {}\n"
-                        L"Samples         : {}\n"
-                        L"Memory          : {} Bytes\n",
-                        ctx->object->effect_id, ctx->object->index, required_samples, samples, memory));
+    if (props::diagnostics) {
+        const auto usage = instance.usage();
+        aul::logger::Info(std::format(
+            L"\n"
+            L"Effect ID       : {}\n"
+            L"Index           : {}\n"
+            L"Required Samples: {}\n"
+            L"Samples         : {}\n"
+            L"Cache metadata  : {} Bytes\n"
+            L"Mapped file     : {} Bytes\n",
+            ctx->object->effect_id, ctx->object->index, required_samples, samples, usage.metadata, usage.mapped));
     }
 
     return true;
 }
 
-void* Init([[maybe_unused]] const int64_t id) { return new cache::Instance{}; }
+void* Init(int64_t /*id*/) { return new cache::Instance{}; }
 
-void Deinit([[maybe_unused]] const int64_t id, void* const userdata) { delete static_cast<cache::Instance*>(userdata); }
+void Deinit(int64_t /*id*/, void* const userdata) { delete static_cast<cache::Instance*>(userdata); }
 
 constinit FILTER_PLUGIN_TABLE desc{
     .flag = FILTER_PLUGIN_TABLE::FLAG_VIDEO | FILTER_PLUGIN_TABLE::FLAG_USERDATA,
     .name = L"ObjectMotionBlur_LK",
     .label = L"ぼかし",
     .information = L"ObjectMotionBlur_LK v" PROJECT_VERSION L" by Korarei",
-    .items = props::layout.data(),
+    .items = props::layout,
     .func_proc_video = Apply,
     .func_proc_audio = nullptr,
     .func_create = Init,
@@ -281,8 +258,7 @@ constinit FILTER_PLUGIN_TABLE desc{
 
 void Register(HOST_APP_TABLE* const host) {
     host->register_filter_plugin(&desc);
-
-    host->register_clear_cache_handler([]([[maybe_unused]] EDIT_SECTION* edit) { renderer::Reset(); });
+    host->register_clear_cache_handler([](EDIT_SECTION* /*edit*/) { renderer::Reset(); });
 }
 
 void Unregister() { renderer::Reset(); }

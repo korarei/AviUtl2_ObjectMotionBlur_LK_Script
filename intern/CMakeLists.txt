@@ -1,5 +1,7 @@
 add_subdirectory(aviutl)
 add_subdirectory(container)
+add_subdirectory(eigen)
 add_subdirectory(error)
+add_subdirectory(mapping)
 add_subdirectory(math)
 add_subdirectory(string)

@@ -1,8 +1,6 @@
 export module blur.object;
 
-extern "C++" {
-struct HOST_APP_TABLE;
-}
+import blur.aviutl;
 
 export namespace blur::object {
 void Register(HOST_APP_TABLE* host);

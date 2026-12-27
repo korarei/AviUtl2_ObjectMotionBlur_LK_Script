@@ -1,17 +1,9 @@
-module;
-
-#include <windows.h>
-
-#include <cstddef>  // IWYU pragma: keep
-#include <cstdint>  // IWYU pragma: keep
-
-#include <filter2.h>
-
 module blur.object;
 
-import std;
+import std.compat;
 
-import :props;
+import blur.aviutl;
+
 import :storage;
 
 namespace blur::object::storage {
@@ -57,12 +49,45 @@ constinit const ErrorCategory kErrorCategory{};
 
 std::error_code make_error_code(const Error error) noexcept { return {static_cast<int>(error), kErrorCategory}; }
 
+std::error_code Store::Clear(const FILTER_PROC_VIDEO* const ctx) noexcept {
+    state_ = State::kDisabled;
+
+    size_t i = 0uz;
+    while (i < slots_.size() && slots_[i].size == 0) {
+        ++i;
+    }
+
+    if (i == slots_.size()) {
+        return {};
+    }
+
+    std::error_code ec{};
+
+    // NOLINTNEXTLINE(cppcoreguidelines-avoid-do-while)
+    do {
+        auto& slot = slots_[i];
+        if (slot.size != 0) {
+            ctx->set_filter_item_data_size(&slot, 0);
+            if (slot.size != 0) {
+                ec = make_error_code(Error::kClearFailed);
+            }
+        }
+    } while (++i < slots_.size());
+
+    if (ec != std::error_code{}) {
+        if (auto* const revision = revision_.value; revision != nullptr) {
+            revision->val = Revision::kInvalid;
+        }
+    }
+
+    ctx->edit->set_edited_state();
+
+    return ec;
+}
+
 std::expected<size_t, std::error_code> Store::ComputeSize() noexcept {
-    const auto& slots = props::internal::slots;
-
-    for (size_t i = 0uz; i < slots.size(); ++i) {
-        const auto& slot = slots[i];
-
+    for (size_t i = 0uz; i < slots_.size(); ++i) {
+        const auto& slot = slots_[i];
         if (slot.size < 0 || std::cmp_greater(slot.size, kSlotBytes) || (slot.size != 0 && slot.value == nullptr)) {
             return std::unexpected(make_error_code(Error::kInvalidData));
         }
@@ -71,8 +96,8 @@ std::expected<size_t, std::error_code> Store::ComputeSize() noexcept {
             continue;
         }
 
-        for (size_t j = i + 1uz; j < slots.size(); ++j) {
-            if (slots[j].size != 0) {
+        for (size_t j = i + 1uz; j < slots_.size(); ++j) {
+            if (slots_[j].size != 0) {
                 return std::unexpected(make_error_code(Error::kInvalidData));
             }
         }
@@ -83,27 +108,18 @@ std::expected<size_t, std::error_code> Store::ComputeSize() noexcept {
     return kCapacity;
 }
 
-std::error_code Store::Clear(const FILTER_PROC_VIDEO* const ctx) noexcept {
-    state_ = State::kDisabled;
-    std::error_code ec{};
+FILTER_ITEM_DATA<Store::Revision> Store::revision_(L"Internal::Revision");
 
-    for (auto& slot : props::internal::slots) {
-        if (slot.size == 0) {
-            continue;
-        }
-
-        ctx->set_filter_item_data_size(&slot, 0);
-        if (slot.size != 0) {
-            ec = make_error_code(Error::kClearFailed);
-        }
-    }
-
-    if (ec != std::error_code{}) {
-        if (auto* const revision = props::internal::revision.value; revision != nullptr) {
-            revision->value = props::internal::Revision::kInvalid;
-        }
-    }
-
-    return ec;
-}
+std::array<FILTER_ITEM_DATA<void>, Store::kSlotCount> Store::slots_ = std::to_array<FILTER_ITEM_DATA<void>>({
+    {L"Internal::PersistentData[0]"},
+    {L"Internal::PersistentData[1]"},
+    {L"Internal::PersistentData[2]"},
+    {L"Internal::PersistentData[3]"},
+    {L"Internal::PersistentData[4]"},
+    {L"Internal::PersistentData[5]"},
+    {L"Internal::PersistentData[6]"},
+    {L"Internal::PersistentData[7]"},
+    {L"Internal::PersistentData[8]"},
+    {L"Internal::PersistentData[9]"},
+});
 }  // namespace blur::object::storage

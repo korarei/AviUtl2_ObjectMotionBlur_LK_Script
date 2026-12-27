@@ -2,16 +2,42 @@ module;
 
 #include <windows.h>
 
+#include <cstddef>  // IWYU pragma: keep
 #include <cstdint>  // IWYU pragma: keep
 
+#include <filter2.h>
 #include <logger2.h>
 #include <plugin2.h>
 
 export module blur.aviutl;
 
-import std;
+import std.compat;
 
 import blur.string;
+
+export {
+    using ::CAMERA_MODE;
+    using ::CAMERA_PARAM;
+    using ::EDIT_HANDLE;
+    using ::EDIT_SECTION;
+    using ::EFFECT_HANDLE;
+    using ::FILTER_ITEM_CHECK;
+    using ::FILTER_ITEM_DATA;
+    using ::FILTER_ITEM_FILE;
+    using ::FILTER_ITEM_GROUP;
+    using ::FILTER_ITEM_HIDE_RULE;
+    using ::FILTER_ITEM_SELECT;
+    using ::FILTER_ITEM_SEPARATOR;
+    using ::FILTER_ITEM_STRING;
+    using ::FILTER_ITEM_TRACK;
+    using ::FILTER_PLUGIN_TABLE;
+    using ::FILTER_PROC_VIDEO;
+    using ::HOST_APP_TABLE;
+    using ::LOG_HANDLE;
+    using ::OBJECT_FLAG_TYPE;
+    using ::OBJECT_IMAGE_PARAM;
+    using ::PIXEL_RGBA;
+}
 
 export namespace blur::aviutl {
 namespace logger {

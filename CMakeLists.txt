@@ -99,7 +99,9 @@ target_link_libraries(blur PRIVATE
     blur_options
     blur_intern_aviutl
     blur_intern_container
+    blur_intern_eigen
     blur_intern_error
+    blur_intern_mapping
     blur_intern_math
     blur_intern_string
     blur_object
