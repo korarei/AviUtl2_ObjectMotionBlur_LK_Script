@@ -110,9 +110,9 @@ class Instance {
         mapping::File mapping_;
     };
 
-    [[nodiscard]] std::expected<Layout, std::error_code> Validate(int32_t frame, bool is_reference,
+    [[nodiscard]] std::expected<Layout, std::error_code> Validate(int frame, bool is_reference,
                                                                   const FILTER_PROC_VIDEO* ctx) noexcept;
-    void Invalidate(int32_t frame, const FILTER_PROC_VIDEO* ctx) noexcept;
+    void Invalidate(int frame, const FILTER_PROC_VIDEO* ctx) noexcept;
     [[nodiscard]] std::error_code Init(const Layout& layout, bool is_reference, const FILTER_PROC_VIDEO* ctx) noexcept;
     [[nodiscard]] std::error_code Rebuild(const FILTER_PROC_VIDEO* ctx) noexcept;
     void Persist(size_t idx, const frame::Snapshot& snapshot, const FILTER_PROC_VIDEO* ctx) noexcept;

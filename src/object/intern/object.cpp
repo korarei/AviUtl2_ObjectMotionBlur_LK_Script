@@ -24,7 +24,7 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) noexcept try {
 
     auto& instance = *static_cast<cache::Instance*>(ctx->userdata);
     int required_samples = 0;
-    int32_t samples = 0;
+    int samples = 0;
 
     {
         Eigen::Vector2f dims;

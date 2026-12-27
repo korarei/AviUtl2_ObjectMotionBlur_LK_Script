@@ -135,8 +135,8 @@ std::expected<frame::Stencil, std::error_code> Instance::Update(const FILTER_PRO
         is_cleared_ = true;
     }
 
-    const int32_t frame = ctx->object->origin_frame - ctx->object->frame_s;
-    const int32_t prev_frame = identity_.has_value() ? identity_->frame : frame;
+    const int frame = ctx->object->origin_frame - ctx->object->frame_s;
+    const int prev_frame = identity_.has_value() ? identity_->frame : frame;
 
     {
         const bool should_retry = should_rebuild_ && !is_reference && ctx->object->index == 0;
@@ -296,7 +296,7 @@ bool Instance::Collection::IsInitialized(const size_t frame_idx) const noexcept 
 
 void Instance::Collection::Invalidate(const size_t frame_idx) noexcept { frames_[frame_idx] = nullptr; }
 
-std::expected<Instance::Layout, std::error_code> Instance::Validate(const int32_t frame, const bool is_reference,
+std::expected<Instance::Layout, std::error_code> Instance::Validate(const int frame, const bool is_reference,
                                                                     const FILTER_PROC_VIDEO* const ctx) noexcept {
     const auto& object = *ctx->object;
 
@@ -393,7 +393,7 @@ std::expected<Instance::Layout, std::error_code> Instance::Validate(const int32_
     };
 }
 
-void Instance::Invalidate(const int32_t frame, const FILTER_PROC_VIDEO* const ctx) noexcept {
+void Instance::Invalidate(const int frame, const FILTER_PROC_VIDEO* const ctx) noexcept {
     if (collection_.frames() == 0uz) {
         return;
     }
