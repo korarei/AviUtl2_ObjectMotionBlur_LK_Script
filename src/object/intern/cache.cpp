@@ -117,14 +117,16 @@ std::expected<frame::Stencil, std::error_code> Instance::Update(const FILTER_PRO
         is_cleared_ = true;
     }
 
-    const auto layout = Validate(ctx);
-    if (!layout.has_value()) {
-        return std::unexpected(layout.error());
-    }
+    {
+        const auto layout = Validate(ctx);
+        if (!layout.has_value()) {
+            return std::unexpected(layout.error());
+        }
 
-    if (collection_.frames() != layout->frames || collection_.objects() != layout->objects) {
-        if (const auto ec = Init(*layout, ctx); ec != std::error_code{}) {
-            return std::unexpected(ec);
+        if (collection_.frames() != layout->frames || collection_.objects() != layout->objects) {
+            if (const auto ec = Init(*layout, ctx); ec != std::error_code{}) {
+                return std::unexpected(ec);
+            }
         }
     }
 
@@ -143,8 +145,7 @@ std::expected<frame::Stencil, std::error_code> Instance::Update(const FILTER_PRO
 
     const bool is_reference = ctx->scene->is_reference_frame();
     if (is_reference) {
-        const auto ec = collection_.Read(frame_idx - curr, object_idx, result->frames_);
-        if (ec != std::error_code{}) {
+        if (const auto ec = collection_.Read(frame_idx - curr, object_idx, result->frames_); ec != std::error_code{}) {
             return std::unexpected(ec);
         }
     } else {
@@ -163,10 +164,10 @@ std::expected<frame::Stencil, std::error_code> Instance::Update(const FILTER_PRO
 
         snapshot = sync::Sampler::Capture(ctx);
         bool has_mismatch = false;
-        const auto ec = collection_.Resolve(frame_idx, object_idx, *result, [&](const frame::Snapshot& prev) noexcept {
-            has_mismatch = is_same_frame && prev != snapshot;
-        });
-        if (ec != std::error_code{}) {
+        if (const auto ec = collection_.Resolve(
+                frame_idx, object_idx, *result,
+                [&](const frame::Snapshot& prev) noexcept { has_mismatch = is_same_frame && prev != snapshot; });
+            ec != std::error_code{}) {
             collection_ = {};
             return std::unexpected(ec);
         }
@@ -197,19 +198,21 @@ std::expected<frame::Stencil, std::error_code> Instance::Update(const FILTER_PRO
 }
 
 std::expected<Instance::Collection, std::error_code> Instance::Collection::Create(const Layout& layout) noexcept try {
-    constexpr size_t limit = std::numeric_limits<size_t>::max() / sizeof(frame::Snapshot);
-    const size_t count = layout.frames * layout.objects;
-    if (count > limit) {
-        return std::unexpected(std::make_error_code(std::errc::value_too_large));
-    }
-
-    auto file = mapping::File::Create(count * sizeof(frame::Snapshot));
-    if (!file.has_value()) {
-        return std::unexpected(file.error());
-    }
-
     Collection result;
-    result.mapping_ = std::move(*file);
+    {
+        constexpr size_t limit = std::numeric_limits<size_t>::max() / sizeof(frame::Snapshot);
+        const size_t count = layout.frames * layout.objects;
+        if (count > limit) {
+            return std::unexpected(std::make_error_code(std::errc::value_too_large));
+        }
+
+        auto file = mapping::File::Create(count * sizeof(frame::Snapshot));
+        if (!file.has_value()) {
+            return std::unexpected(file.error());
+        }
+
+        result.mapping_ = std::move(*file);
+    }
     result.last_.resize(layout.objects);
     result.frames_.resize(layout.frames, nullptr);
 
@@ -311,12 +314,15 @@ std::error_code Instance::Init(const Layout& layout, const FILTER_PROC_VIDEO* co
         }
     }
 
-    auto collection = Collection::Create(layout);
-    if (!collection.has_value()) {
-        return collection.error();
+    {
+        auto collection = Collection::Create(layout);
+        if (!collection.has_value()) {
+            return collection.error();
+        }
+
+        collection_ = std::move(*collection);
     }
 
-    collection_ = std::move(*collection);
     is_cleared_ = false;
 
     if (!should_rebuild) {
@@ -381,12 +387,10 @@ std::error_code Instance::Rebuild(const FILTER_PROC_VIDEO* const ctx) noexcept {
 }
 
 void Instance::Persist(const size_t idx, const frame::Snapshot& snapshot, const FILTER_PROC_VIDEO* const ctx) noexcept {
-    const size_t offset = kHeaderBytes + (idx * kSnapshotBytes);
-    const auto encode = [&snapshot](storage::Writer& dst) noexcept {
-        return WriteSnapshot(dst, snapshot) ? std::error_code{} : make_error_code(storage::Error::kWriteFailed);
-    };
-
-    auto ec = storage_.Write<kSnapshotBytes>(offset, ctx, encode);
+    auto ec = storage_.Write<kSnapshotBytes>(
+        kHeaderBytes + (idx * kSnapshotBytes), ctx, [&snapshot](storage::Writer& dst) noexcept {
+            return WriteSnapshot(dst, snapshot) ? std::error_code{} : make_error_code(storage::Error::kWriteFailed);
+        });
     if (ec == make_error_code(storage::Error::kInvalidBuffer)) {
         aviutl::logger::Warn(ec);
         ec = Rebuild(ctx);
@@ -399,48 +403,53 @@ void Instance::Persist(const size_t idx, const frame::Snapshot& snapshot, const 
 
 std::error_code Instance::Restore(const Layout& layout) noexcept {
     Collection restored;
-
-    const auto decode = [&restored, &layout](storage::Reader& src) noexcept -> std::error_code {
-        uint32_t len = 0u;
-        if (!TransferLE(src, len)) {
-            return storage::Error::kReadFailed;
-        }
-
-        if (len != layout.frames) {
-            return Error::kLengthMismatch;
-        }
-
-        auto collection = Collection::Create(layout);
-        if (!collection.has_value()) {
-            return collection.error();
-        }
-
-        for (size_t object_idx = 0uz; object_idx < collection->objects(); ++object_idx) {
-            for (size_t frame_idx = 1uz; frame_idx <= kSnapshotCount; ++frame_idx) {
-                frame::Snapshot snapshot{};
-                if (!TransferFields(src, snapshot.time_, snapshot.offset_, snapshot.camera_)) {
+    {
+        const auto decode = [&restored, &layout](storage::Reader& src) noexcept -> std::error_code {
+            {
+                uint32_t len = 0u;
+                if (!TransferLE(src, len)) {
                     return storage::Error::kReadFailed;
                 }
 
-                if (frame_idx < layout.frames && snapshot.IsAvailable()) {
-                    if (const auto ec = collection->Write(frame_idx, object_idx, snapshot); ec != std::error_code{}) {
-                        return ec;
+                if (len != layout.frames) {
+                    return Error::kLengthMismatch;
+                }
+            }
+
+            auto collection = Collection::Create(layout);
+            if (!collection.has_value()) {
+                return collection.error();
+            }
+
+            for (size_t object_idx = 0uz; object_idx < collection->objects(); ++object_idx) {
+                for (size_t frame_idx = 1uz; frame_idx <= kSnapshotCount; ++frame_idx) {
+                    frame::Snapshot snapshot{};
+                    if (!TransferFields(src, snapshot.time_, snapshot.offset_, snapshot.camera_)) {
+                        return storage::Error::kReadFailed;
+                    }
+
+                    if (frame_idx < layout.frames && snapshot.IsAvailable()) {
+                        if (const auto ec = collection->Write(frame_idx, object_idx, snapshot);
+                            ec != std::error_code{}) {
+                            return ec;
+                        }
                     }
                 }
             }
+
+            restored = std::move(*collection);
+
+            return {};
+        };
+
+        if (const auto ec = storage_.Restore(kHeaderBytes + (layout.objects * kObjectBytes), decode);
+            ec != std::error_code{}) {
+            return ec;
         }
-
-        restored = std::move(*collection);
-
-        return {};
-    };
-
-    const size_t size = kHeaderBytes + (layout.objects * kObjectBytes);
-    if (const auto ec = storage_.Restore(size, decode); ec != std::error_code{}) {
-        return ec;
     }
 
     collection_ = std::move(restored);
+
     aviutl::logger::Debug(L"restored cache");
 
     return {};

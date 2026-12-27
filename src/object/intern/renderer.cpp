@@ -155,8 +155,6 @@ void Release() {
 }  // namespace
 
 std::error_code Context::Draw(const Target& target, const Parameter& param) const {
-    static constexpr ID3D11ShaderResourceView* null_srvs[3uz] = {nullptr, nullptr, nullptr};
-
     {
         D3D11_MAPPED_SUBRESOURCE mapped{};
         if (const HRESULT hr = d3d::ctx->Map(d3d::cb.Get(), 0u, D3D11_MAP_WRITE_DISCARD, 0u, &mapped); FAILED(hr)) {
@@ -179,24 +177,26 @@ std::error_code Context::Draw(const Target& target, const Parameter& param) cons
         std::memcpy(mapped.pData, target.trajectory.data(), target.trajectory.size() * sizeof(Float2x3));
         d3d::ctx->Unmap(d3d::trajectory.buf.Get(), 0u);
     } else {
-        const D3D11_BUFFER_DESC desc{
-            .ByteWidth = static_cast<UINT>(target.trajectory.size() * sizeof(Float2x3)),
-            .Usage = D3D11_USAGE_DYNAMIC,
-            .BindFlags = D3D11_BIND_SHADER_RESOURCE,
-            .CPUAccessFlags = D3D11_CPU_ACCESS_WRITE,
-            .MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED,
-            .StructureByteStride = sizeof(Float2x3),
-        };
-
-        const D3D11_SUBRESOURCE_DATA data{
-            .pSysMem = target.trajectory.data(),
-            .SysMemPitch = 0u,
-            .SysMemSlicePitch = 0u,
-        };
-
         ComPtr<ID3D11Buffer> buf;
-        if (const HRESULT hr = d3d::device->CreateBuffer(&desc, &data, &buf); FAILED(hr)) {
-            return d3d::ToErrorCode(hr, d3d::Error::kCreateBufferFailed);
+        {
+            const D3D11_BUFFER_DESC desc{
+                .ByteWidth = static_cast<UINT>(target.trajectory.size() * sizeof(Float2x3)),
+                .Usage = D3D11_USAGE_DYNAMIC,
+                .BindFlags = D3D11_BIND_SHADER_RESOURCE,
+                .CPUAccessFlags = D3D11_CPU_ACCESS_WRITE,
+                .MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED,
+                .StructureByteStride = sizeof(Float2x3),
+            };
+
+            const D3D11_SUBRESOURCE_DATA data{
+                .pSysMem = target.trajectory.data(),
+                .SysMemPitch = 0u,
+                .SysMemSlicePitch = 0u,
+            };
+
+            if (const HRESULT hr = d3d::device->CreateBuffer(&desc, &data, &buf); FAILED(hr)) {
+                return d3d::ToErrorCode(hr, d3d::Error::kCreateBufferFailed);
+            }
         }
 
         ComPtr<ID3D11ShaderResourceView> srv;
@@ -219,37 +219,43 @@ std::error_code Context::Draw(const Target& target, const Parameter& param) cons
         return d3d::ToErrorCode(hr, d3d::Error::kCreateShaderResourceViewFailed);
     }
 
-    ID3D11ShaderResourceView* const inputs[] = {img_srv.Get(), map_srv.Get(), d3d::trajectory.srv.Get()};
-
     ComPtr<ID3D11RenderTargetView> rtv;
     if (const HRESULT hr = d3d::device->CreateRenderTargetView(dst_, nullptr, &rtv); FAILED(hr)) {
         return d3d::ToErrorCode(hr, d3d::Error::kCreateRenderTargetViewFailed);
     }
 
-    D3D11_TEXTURE2D_DESC desc{};
-    dst_->GetDesc(&desc);
-
-    const D3D11_VIEWPORT vp{
-        .TopLeftX = 0.0f,
-        .TopLeftY = 0.0f,
-        .Width = static_cast<float>(desc.Width),
-        .Height = static_cast<float>(desc.Height),
-        .MinDepth = 0.0f,
-        .MaxDepth = 1.0f,
-    };
-
     d3d::ctx->PSSetShader(d3d::ps.Get(), nullptr, 0u);
-    d3d::ctx->PSSetShaderResources(0u, 3u, inputs);
+    {
+        ID3D11ShaderResourceView* const inputs[] = {img_srv.Get(), map_srv.Get(), d3d::trajectory.srv.Get()};
+        d3d::ctx->PSSetShaderResources(0u, 3u, inputs);
+    }
     d3d::ctx->PSSetSamplers(0u, 1u, d3d::smp.GetAddressOf());
 
     d3d::ctx->OMSetRenderTargets(1u, rtv.GetAddressOf(), nullptr);
 
-    d3d::ctx->RSSetViewports(1u, &vp);
+    {
+        D3D11_TEXTURE2D_DESC desc{};
+        dst_->GetDesc(&desc);
+
+        const D3D11_VIEWPORT vp{
+            .TopLeftX = 0.0f,
+            .TopLeftY = 0.0f,
+            .Width = static_cast<float>(desc.Width),
+            .Height = static_cast<float>(desc.Height),
+            .MinDepth = 0.0f,
+            .MaxDepth = 1.0f,
+        };
+
+        d3d::ctx->RSSetViewports(1u, &vp);
+    }
 
     d3d::ctx->Draw(3u, 0u);
 
     d3d::ctx->OMSetRenderTargets(0u, nullptr, nullptr);
-    d3d::ctx->PSSetShaderResources(0u, 3u, null_srvs);
+    {
+        static constexpr ID3D11ShaderResourceView* null_srvs[3uz] = {nullptr, nullptr, nullptr};
+        d3d::ctx->PSSetShaderResources(0u, 3u, null_srvs);
+    }
 
     return {};
 }

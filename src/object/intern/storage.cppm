@@ -275,10 +275,12 @@ std::error_code Store::Rebuild(const size_t size, const FILTER_PROC_VIDEO* const
         }
     }
 
-    Writer dst(0uz);
-    if (const auto ec = dst.Process(size, fill); ec != std::error_code{}) {
-        const auto clear = Clear(ctx);
-        return clear != std::error_code{} ? clear : ec;
+    {
+        Writer dst(0uz);
+        if (const auto ec = dst.Process(size, fill); ec != std::error_code{}) {
+            const auto clear = Clear(ctx);
+            return clear != std::error_code{} ? clear : ec;
+        }
     }
 
     *revision = Revision{};
@@ -300,15 +302,17 @@ std::error_code Store::Write(const size_t offset, const FILTER_PROC_VIDEO* const
         return std::make_error_code(std::errc::result_out_of_range);
     }
 
-    Writer dst(offset);
-    if (!dst.CanTransfer(Bytes)) {
-        state_ = State::kDisabled;
-        return make_error_code(Error::kInvalidBuffer);
-    }
+    {
+        Writer dst(offset);
+        if (!dst.CanTransfer(Bytes)) {
+            state_ = State::kDisabled;
+            return make_error_code(Error::kInvalidBuffer);
+        }
 
-    if (const auto ec = dst.Process(Bytes, encode); ec != std::error_code{}) {
-        const auto clear = Clear(ctx);
-        return clear != std::error_code{} ? clear : ec;
+        if (const auto ec = dst.Process(Bytes, encode); ec != std::error_code{}) {
+            const auto clear = Clear(ctx);
+            return clear != std::error_code{} ? clear : ec;
+        }
     }
 
     ctx->edit->set_edited_state();
@@ -333,22 +337,26 @@ std::error_code Store::Restore(const size_t expected, const Fn& decode) noexcept
         }
     }
 
-    const auto size = ComputeSize();
-    if (!size.has_value()) {
-        return size.error();
+    {
+        const auto size = ComputeSize();
+        if (!size.has_value()) {
+            return size.error();
+        }
+
+        if (*size == 0uz) {
+            return make_error_code(Error::kNoData);
+        }
+
+        if (*size != expected) {
+            return make_error_code(Error::kSizeMismatch);
+        }
     }
 
-    if (*size == 0uz) {
-        return make_error_code(Error::kNoData);
-    }
-
-    if (*size != expected) {
-        return make_error_code(Error::kSizeMismatch);
-    }
-
-    Reader src(0uz);
-    if (const auto ec = src.Process(*size, decode); ec != std::error_code{}) {
-        return ec;
+    {
+        Reader src(0uz);
+        if (const auto ec = src.Process(expected, decode); ec != std::error_code{}) {
+            return ec;
+        }
     }
 
     state_ = State::kEnabled;

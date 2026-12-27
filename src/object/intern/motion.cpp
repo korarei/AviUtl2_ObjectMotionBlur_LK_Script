@@ -37,21 +37,22 @@ template <typename Derived>
                                        const Exposure& exposure) noexcept {
     const auto [st, d] = exposure;
     const float ed = st + d;
-    const auto range = std::minmax(st, ed);
-
     const auto coeffs = translation.nonconstant();
     const auto c1 = coeffs.col(0).array();
     const auto c2 = coeffs.col(1).array();
 
-    const Eigen::Array2f t = ((-0.5f * c1) / (c2 == 0.0f).select(1.0f, c2)).max(range.first).min(range.second);
-    const Eigen::Vector2f extremum = ((c1 + (c2 * t)) * t).matrix();
-    const auto first = translation.Evaluate<false>(st);
-    const auto last = translation.Evaluate<false>(ed);
+    const auto box = [&] noexcept {
+        const auto range = std::minmax(st, ed);
+        const Eigen::Array2f t = ((-0.5f * c1) / (c2 == 0.0f).select(1.0f, c2)).max(range.first).min(range.second);
+        const Eigen::Vector2f extremum = ((c1 + (c2 * t)) * t).matrix();
+        const auto first = translation.Evaluate<false>(st);
+        const auto last = translation.Evaluate<false>(ed);
 
-    const Eigen::AlignedBox2f box{
-        -first.cwiseMax(last).cwiseMax(extremum).cwiseMax(0.0f),
-        dims - first.cwiseMin(last).cwiseMin(extremum).cwiseMin(0.0f),
-    };
+        return Eigen::AlignedBox2f{
+            -first.cwiseMax(last).cwiseMax(extremum).cwiseMax(0.0f),
+            dims - first.cwiseMin(last).cwiseMin(extremum).cwiseMin(0.0f),
+        };
+    }();
 
     const Eigen::Vector2f v_st = (c1 + (c2 * (2.0f * st))).matrix();
     const Eigen::Vector2f v_ed = (c1 + (c2 * (2.0f * ed))).matrix();
@@ -134,33 +135,38 @@ Sweep Trajectory::Measure(const Exposure exposure, const int samples) const noex
     const float step = exposure.span / static_cast<float>(count);
 
     return chain_.Dispatch<Sweep>([&]<bool HasRotation>(const auto links) noexcept -> Sweep {
-        const auto corners = [this, links](const float t) noexcept -> Corners {
-            const auto node = chain_.ToCurr<HasRotation>(links, t);
-            const Eigen::Vector2f p0 = node.translation();
-            const Eigen::Vector2f p1 = p0 + (node.linear().col(0) * dims_.x());
-            const Eigen::Vector2f v = node.linear().col(1) * dims_.y();
-            const Eigen::Vector2f p2 = p0 + v;
-            const Eigen::Vector2f p3 = p1 + v;
-
-            return Corners{
-                {p0.x(), p1.x(), p2.x(), p3.x()},
-                {p0.y(), p1.y(), p2.y(), p3.y()},
-            };
-        };
-
-        Corners points = corners(exposure.st);
-        Corners lower = points;
-        Corners upper = points;
+        Corners lower;
+        Corners upper;
         Eigen::Array<float, 1, 4> lengths = Eigen::Array<float, 1, 4>::Zero();
 
-        for (size_t i = 1uz; i <= count; ++i) {
-            const Corners next = corners(exposure.st + (step * static_cast<float>(i)));
-            lower = lower.min(next);
-            upper = upper.max(next);
+        {
+            const auto corners = [this, links](const float t) noexcept -> Corners {
+                const auto node = chain_.ToCurr<HasRotation>(links, t);
+                const Eigen::Vector2f p0 = node.translation();
+                const Eigen::Vector2f p1 = p0 + (node.linear().col(0) * dims_.x());
+                const Eigen::Vector2f v = node.linear().col(1) * dims_.y();
+                const Eigen::Vector2f p2 = p0 + v;
+                const Eigen::Vector2f p3 = p1 + v;
 
-            const Corners diff = next - points;
-            lengths += (diff.row(0).square() + diff.row(1).square()).sqrt();
-            points = next;
+                return Corners{
+                    {p0.x(), p1.x(), p2.x(), p3.x()},
+                    {p0.y(), p1.y(), p2.y(), p3.y()},
+                };
+            };
+
+            Corners points = corners(exposure.st);
+            lower = points;
+            upper = points;
+
+            for (size_t i = 1uz; i <= count; ++i) {
+                const Corners next = corners(exposure.st + (step * static_cast<float>(i)));
+                lower = lower.min(next);
+                upper = upper.max(next);
+
+                const Corners diff = next - points;
+                lengths += (diff.row(0).square() + diff.row(1).square()).sqrt();
+                points = next;
+            }
         }
 
         return MakeSweep(

@@ -43,27 +43,31 @@ using Handle = std::unique_ptr<void, decltype([](HANDLE handle) noexcept { Close
     }();
 
     std::array<wchar_t, capacity> path{};
-    const auto len = get_temp_path(static_cast<DWORD>(dir_capacity), path.data());
-    if (len == 0u) {
-        return std::unexpected(GetLastErrorCode());
-    }
+    {
+        const auto len = get_temp_path(static_cast<DWORD>(dir_capacity), path.data());
+        if (len == 0u) {
+            return std::unexpected(GetLastErrorCode());
+        }
 
-    if (len >= dir_capacity) {
-        return std::unexpected(std::make_error_code(std::errc::filename_too_long));
-    }
+        if (len >= dir_capacity) {
+            return std::unexpected(std::make_error_code(std::errc::filename_too_long));
+        }
 
-    GUID guid{};
-    if (const auto hr = CoCreateGuid(&guid); FAILED(hr)) {
-        return std::unexpected(std::error_code{static_cast<int>(hr), std::system_category()});
-    }
+        const auto name = std::span{path}.subspan(len - 1uz);
+        {
+            GUID guid{};
+            if (const auto hr = CoCreateGuid(&guid); FAILED(hr)) {
+                return std::unexpected(std::error_code{static_cast<int>(hr), std::system_category()});
+            }
 
-    const auto name = std::span{path}.subspan(len - 1uz);
-    if (StringFromGUID2(guid, name.data(), static_cast<int>(name.size())) == 0) {
-        return std::unexpected(std::make_error_code(std::errc::no_buffer_space));
-    }
+            if (StringFromGUID2(guid, name.data(), static_cast<int>(name.size())) == 0) {
+                return std::unexpected(std::make_error_code(std::errc::no_buffer_space));
+            }
+        }
 
-    name.front() = L'\\';
-    std::ranges::copy(suffix, name.subspan<1uz + guid_len>().begin());
+        name.front() = L'\\';
+        std::ranges::copy(suffix, name.subspan<1uz + guid_len>().begin());
+    }
 
     auto* const file = CreateFileW(path.data(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, CREATE_NEW,
                                    FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
@@ -80,15 +84,18 @@ std::expected<File, std::error_code> File::Create(const size_t size) noexcept {
         return std::unexpected(std::make_error_code(std::errc::invalid_argument));
     }
 
-    const auto file = CreateTempFile();
-    if (!file.has_value()) {
-        return std::unexpected(file.error());
-    }
+    Handle mapping;
+    {
+        const auto file = CreateTempFile();
+        if (!file.has_value()) {
+            return std::unexpected(file.error());
+        }
 
-    const Handle mapping{CreateFileMappingW(file->get(), nullptr, PAGE_READWRITE, static_cast<DWORD>(size >> 32u),
-                                            static_cast<DWORD>(size), nullptr)};
-    if (mapping == nullptr) {
-        return std::unexpected(GetLastErrorCode());
+        mapping.reset(CreateFileMappingW(file->get(), nullptr, PAGE_READWRITE, static_cast<DWORD>(size >> 32u),
+                                         static_cast<DWORD>(size), nullptr));
+        if (mapping == nullptr) {
+            return std::unexpected(GetLastErrorCode());
+        }
     }
 
     auto* const data = MapViewOfFile(mapping.get(), FILE_MAP_WRITE, 0, 0, size);

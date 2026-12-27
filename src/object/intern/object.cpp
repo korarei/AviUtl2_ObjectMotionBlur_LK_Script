@@ -17,97 +17,107 @@ namespace {
 namespace aul = aviutl;
 
 bool Apply(FILTER_PROC_VIDEO* const ctx) {
-    const bool has_area = ctx->object->width > 0 && ctx->object->height > 0;
-    const bool should_blur = has_area && props::shutter::angle >= motion::kEpsilon;
-
     auto& instance = *static_cast<cache::Instance*>(ctx->userdata);
-    const auto stencil = instance.Update(ctx);
-    if (!stencil.has_value()) {
-        const auto ec = stencil.error();
-        if (ec == make_error_code(cache::Error::kObjectIdConflict)) {
-            aul::logger::Error(ec);
-        } else if (ec == make_error_code(cache::Error::kSnapshotUnavailable)) {
-            if (should_blur) {
-                aul::logger::Warn(L"snapshot unavailable for the current frame; skipping blur");
-            }
-        } else if (ec != make_error_code(cache::Error::kTooFewFrames)) {
-            aul::logger::Warn(ec);
-        }
-
-        return has_area;
-    }
-
-    if (!should_blur || stencil->size() < 2uz) {
-        return has_area;
-    }
-
-    const Eigen::Vector2f dims = Eigen::Vector2i(ctx->object->width, ctx->object->height).cast<float>();
-    const motion::Exposure exposure{
-        .st = static_cast<float>(props::shutter::phase) / 360.0f,
-        .span = static_cast<float>(props::shutter::angle) / 360.0f,
-    };
-
-    const auto trajectory = stencil->Dispatch<motion::Trajectory>(
-        [ctx, &dims]<size_t Curr>(auto frames) noexcept -> std::expected<motion::Trajectory, std::error_code> {
-            const auto sample = sync::Sampler::Pull(frames, ctx);
-            if (!sample.has_value()) {
-                return std::unexpected(sample.error());
-            }
-
-            return motion::Trajectory::Build<Curr>(*sample, dims, 0.5f);
-        });
-    if (!trajectory.has_value()) {
-        aul::logger::Error(trajectory.error());
-        return false;
-    }
-
-    const auto limit = aul::context::GetState() == aul::context::State::kRendering
-                           ? static_cast<int>(props::sampling::render::sample_limit)
-                           : static_cast<int>(props::sampling::viewport::sample_limit);
-
-    const auto sweep = trajectory->Measure(exposure, std::max(limit / 8, 2));
-    const int required_samples = static_cast<int>(std::clamp(std::ceil(sweep.max_path_len) + 1.0f, 2.0f, 65536.0f));
-    const int32_t samples = std::clamp(limit, 2, required_samples);
-
-    thread_local std::vector<renderer::Float2x3> matrices;
-    try {
-        matrices.resize(samples);
-    } catch (const std::bad_alloc&) {
-        aul::logger::Error(std::make_error_code(std::errc::not_enough_memory));
-        return false;
-    } catch (const std::length_error&) {
-        aul::logger::Error(std::make_error_code(std::errc::value_too_large));
-        return false;
-    } catch (...) {
-        aul::logger::Error(make_error_code(error::generic::Error::kUnexpectedException));
-        return false;
-    }
+    int required_samples = 0;
+    int32_t samples = 0;
 
     {
+        Eigen::Vector2f dims;
         Eigen::Vector2f origin;
         Eigen::Vector2f resolution;
+        thread_local std::vector<renderer::Float2x3> matrices;
 
-        if (props::resize) {
-            const auto size = sweep.bounds.sizes().array().ceil();
-            if (!size.allFinite() || !sweep.bounds.min().allFinite()) {
-                aul::logger::Error(L"non-finite image bounds");
+        {
+            const bool has_area = ctx->object->width > 0 && ctx->object->height > 0;
+            const bool should_blur = has_area && props::shutter::angle >= motion::kEpsilon;
+
+            const auto stencil = instance.Update(ctx);
+            if (!stencil.has_value()) {
+                const auto ec = stencil.error();
+                if (ec == make_error_code(cache::Error::kObjectIdConflict)) {
+                    aul::logger::Error(ec);
+                } else if (ec == make_error_code(cache::Error::kSnapshotUnavailable)) {
+                    if (should_blur) {
+                        aul::logger::Warn(L"snapshot unavailable for the current frame; skipping blur");
+                    }
+                } else if (ec != make_error_code(cache::Error::kTooFewFrames)) {
+                    aul::logger::Warn(ec);
+                }
+
+                return has_area;
+            }
+
+            if (!should_blur || stencil->size() < 2uz) {
+                return has_area;
+            }
+
+            dims = Eigen::Vector2i(ctx->object->width, ctx->object->height).cast<float>();
+            const auto trajectory = stencil->Dispatch<motion::Trajectory>(
+                [ctx, &dims]<size_t Curr>(auto frames) noexcept -> std::expected<motion::Trajectory, std::error_code> {
+                    const auto sample = sync::Sampler::Pull(frames, ctx);
+                    if (!sample.has_value()) {
+                        return std::unexpected(sample.error());
+                    }
+
+                    return motion::Trajectory::Build<Curr>(*sample, dims, 0.5f);
+                });
+            if (!trajectory.has_value()) {
+                aul::logger::Error(trajectory.error());
                 return false;
             }
 
-            if ((size > 16384.0f).any()) {
-                aul::logger::Warn(L"image size exceeds 16384x16384");
+            const motion::Exposure exposure{
+                .st = static_cast<float>(props::shutter::phase) / 360.0f,
+                .span = static_cast<float>(props::shutter::angle) / 360.0f,
+            };
 
-                resolution = size.cwiseMin(16384.0f);
-                origin = sweep.bounds.min() + ((size.matrix() - resolution) * 0.5f);
-            } else {
-                resolution = size;
-                origin = sweep.bounds.min();
+            {
+                const auto limit = aul::context::GetState() == aul::context::State::kRendering
+                                       ? static_cast<int>(props::sampling::render::sample_limit)
+                                       : static_cast<int>(props::sampling::viewport::sample_limit);
+
+                const auto sweep = trajectory->Measure(exposure, std::max(limit / 8, 2));
+                required_samples = static_cast<int>(std::clamp(std::ceil(sweep.max_path_len) + 1.0f, 2.0f, 65536.0f));
+                samples = std::clamp(limit, 2, required_samples);
+
+                try {
+                    matrices.resize(samples);
+                } catch (const std::bad_alloc&) {
+                    aul::logger::Error(std::make_error_code(std::errc::not_enough_memory));
+                    return false;
+                } catch (const std::length_error&) {
+                    aul::logger::Error(std::make_error_code(std::errc::value_too_large));
+                    return false;
+                } catch (...) {
+                    aul::logger::Error(make_error_code(error::generic::Error::kUnexpectedException));
+                    return false;
+                }
+
+                if (props::resize) {
+                    const auto size = sweep.bounds.sizes().array().ceil();
+                    if (!size.allFinite() || !sweep.bounds.min().allFinite()) {
+                        aul::logger::Error(L"non-finite image bounds");
+                        return false;
+                    }
+
+                    if ((size > 16384.0f).any()) {
+                        aul::logger::Warn(L"image size exceeds 16384x16384");
+
+                        resolution = size.cwiseMin(16384.0f);
+                        origin = sweep.bounds.min() + ((size.matrix() - resolution) * 0.5f);
+                    } else {
+                        resolution = size;
+                        origin = sweep.bounds.min();
+                    }
+
+                    Eigen::Map<Eigen::Vector2f>(&ctx->param->cx) -= origin + (resolution - dims) * 0.5f;
+                } else {
+                    origin = Eigen::Vector2f::Zero();
+                    resolution = dims;
+                }
             }
 
-            Eigen::Map<Eigen::Vector2f>(&ctx->param->cx) -= origin + (resolution - dims) * 0.5f;
-        } else {
-            origin = Eigen::Vector2f::Zero();
-            resolution = dims;
+            trajectory->Sample(exposure, matrices);
         }
 
         if (!ctx->copy_image_resource(L"resource:image", nullptr)) {
@@ -162,57 +172,52 @@ bool Apply(FILTER_PROC_VIDEO* const ctx) {
         }
 
         auto* const dst = ctx->get_image_texture2d();
-        auto* const img = ctx->get_image_resource_texture2d(L"resource:image");
-        auto* const map = ctx->get_image_resource_texture2d(L"resource:map");
-        if (img == nullptr || dst == nullptr || map == nullptr) {
+        const renderer::Target target{
+            .image = ctx->get_image_resource_texture2d(L"resource:image"),
+            .map = ctx->get_image_resource_texture2d(L"resource:map"),
+            .trajectory = matrices,
+        };
+        if (target.image == nullptr || dst == nullptr || target.map == nullptr) {
             aul::logger::Error(L"failed to get 'ID3D11Texture2D' pointers");
             return false;
         }
 
-        trajectory->Sample(exposure, matrices);
-
-        int map_w = 0;
-        {
+        const auto param = [&] {
+            int map_w = 0;
             int map_h = 0;
             ctx->get_image_resource_size(L"resource:map", &map_w, &map_h);
-        }
 
-        const float mix = std::clamp(static_cast<float>(props::compositing::mix) * 0.01f, 0.0f, 1.0f) * 2.0f;
-        const float falloff = std::clamp(static_cast<float>(props::shutter::falloff::amount) * 0.01f, 0.0f, 1.0f);
-        const float edge = std::max(falloff, motion::kEpsilon);
+            const float mix = std::clamp(static_cast<float>(props::compositing::mix) * 0.01f, 0.0f, 1.0f) * 2.0f;
+            const float falloff = std::clamp(static_cast<float>(props::shutter::falloff::amount) * 0.01f, 0.0f, 1.0f);
+            const float edge = std::max(falloff, motion::kEpsilon);
 
-        const renderer::Target target{
-            .image = img,
-            .map = map,
-            .trajectory = matrices,
-        };
-
-        const renderer::Parameter param{
-            .origin =
-                {
-                    origin.x(),
-                    origin.y(),
-                },
-            .texel =
-                {
-                    1.0f / dims.x(),
-                    1.0f / dims.y(),
-                },
-            .mix =
-                {
-                    std::min(2.0f - mix, 1.0f),
-                    std::min(mix, 1.0f),
-                },
-            .falloff =
-                {
-                    props::shutter::falloff::edge == 0 ? motion::kEpsilon : edge,
-                    props::shutter::falloff::edge == 1 ? motion::kEpsilon : edge,
-                },
-            .samples = samples,
-            .map_inset = 0.5f / static_cast<float>(map_w),
-            .alpha_mode = static_cast<float>(props::compositing::alpha_mode),
-            .seed = static_cast<float>(resolution.x() * resolution.y()),
-        };
+            return renderer::Parameter{
+                .origin =
+                    {
+                        origin.x(),
+                        origin.y(),
+                    },
+                .texel =
+                    {
+                        1.0f / dims.x(),
+                        1.0f / dims.y(),
+                    },
+                .mix =
+                    {
+                        std::min(2.0f - mix, 1.0f),
+                        std::min(mix, 1.0f),
+                    },
+                .falloff =
+                    {
+                        props::shutter::falloff::edge == 0 ? motion::kEpsilon : edge,
+                        props::shutter::falloff::edge == 1 ? motion::kEpsilon : edge,
+                    },
+                .samples = samples,
+                .map_inset = 0.5f / static_cast<float>(map_w),
+                .alpha_mode = static_cast<float>(props::compositing::alpha_mode),
+                .seed = static_cast<float>(resolution.x() * resolution.y()),
+            };
+        }();
 
         if (const auto ec = renderer::Render(
                 dst,

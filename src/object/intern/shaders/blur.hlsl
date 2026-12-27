@@ -66,18 +66,20 @@ float4 main(float4 pos: SV_Position) : SV_Target {
     const float4 dry = Sample(pos.xy) * mix.x;
 
     float4 wet = float4(0.0, 0.0, 0.0, 0.0);
-    float norm = 0.0;
+    {
+        float norm = 0.0;
 
-    for (int i = 0; i < samples; ++i) {
-        const float2x3 node = trajectory[i];
-        const float t = (float(i) + 0.5) * rcp(float(samples));
-        const float weight = smoothstep(0.0, falloff.x, t) * smoothstep(0.0, falloff.y, 1.0 - t);
+        for (int i = 0; i < samples; ++i) {
+            const float2x3 node = trajectory[i];
+            const float t = (float(i) + 0.5) * rcp(float(samples));
+            const float weight = smoothstep(0.0, falloff.x, t) * smoothstep(0.0, falloff.y, 1.0 - t);
 
-        wet += Tint(Sample(float2(dot(node[0], pos.xyz), dot(node[1], pos.xyz))), t) * weight;
-        norm += weight;
+            wet += Tint(Sample(float2(dot(node[0], pos.xyz), dot(node[1], pos.xyz))), t) * weight;
+            norm += weight;
+        }
+
+        wet *= rcp(norm);
     }
-
-    wet *= rcp(norm);
 
     const float4 dissolved = wet * rcp(max(wet.a, kEpsilon)) * step(dither + kEpsilon, wet.a);
 

@@ -41,52 +41,59 @@ constexpr float kEpsilon = Eigen::NumTraits<float>::dummy_precision();
             break;
     }
 
-    CAMERA_PARAM param{};
-    if (!ctx->get_camera_param(&param, sizeof(param)) || !(param.distance > 0.0f)) {
-        return {.view = frame::Camera::View::kNone};
-    }
+    Eigen::Vector2f proj_x_axis;
+    Eigen::Vector2f proj_origin;
+    float tilt = 0.0f;
+    float scale = 0.0f;
 
-    const auto normalize = [](Eigen::Vector3f& v) noexcept {
-        const float len = v.norm();
-        if (!std::isfinite(len) || len <= kEpsilon) {
-            return false;
+    {
+        CAMERA_PARAM param{};
+        if (!ctx->get_camera_param(&param, sizeof(param)) || !(param.distance > 0.0f)) {
+            return {.view = frame::Camera::View::kNone};
         }
 
-        v *= 1.0f / len;
+        const auto normalize = [](Eigen::Vector3f& v) noexcept {
+            const float len = v.norm();
+            if (!std::isfinite(len) || len <= kEpsilon) {
+                return false;
+            }
 
-        return true;
-    };
+            v *= 1.0f / len;
 
-    const Eigen::Vector3f pos{param.pos.x, param.pos.y, param.pos.z};
+            return true;
+        };
 
-    Eigen::Vector3f forward = Eigen::Vector3f{param.target.x, param.target.y, param.target.z} - pos;
-    if (!normalize(forward)) {
-        return {.view = frame::Camera::View::kNone};
+        const Eigen::Vector3f pos{param.pos.x, param.pos.y, param.pos.z};
+
+        Eigen::Vector3f forward = Eigen::Vector3f{param.target.x, param.target.y, param.target.z} - pos;
+        if (!normalize(forward)) {
+            return {.view = frame::Camera::View::kNone};
+        }
+
+        const float depth = -forward.dot(pos);
+        if (!(depth > kEpsilon)) {
+            return {.view = frame::Camera::View::kNone};
+        }
+
+        Eigen::Vector3f right = forward.cross(Eigen::Vector3f{param.up.x, param.up.y, param.up.z});
+        if (!normalize(right)) {
+            return {.view = frame::Camera::View::kNone};
+        }
+
+        const Eigen::Vector3f down = forward.cross(right);
+
+        proj_x_axis = {right.x(), down.x()};
+        proj_origin = {-right.dot(pos), -down.dot(pos)};
+        tilt = param.angle / 360.0f;
+        scale = param.distance / depth;
     }
 
-    const float depth = -forward.dot(pos);
-    if (!(depth > kEpsilon)) {
-        return {.view = frame::Camera::View::kNone};
-    }
-
-    Eigen::Vector3f right = forward.cross(Eigen::Vector3f{param.up.x, param.up.y, param.up.z});
-    if (!normalize(right)) {
-        return {.view = frame::Camera::View::kNone};
-    }
-
-    const Eigen::Vector3f down = forward.cross(right);
-
-    Eigen::Vector2f proj_x_axis{right.x(), down.x()};
-    Eigen::Vector2f proj_origin{-right.dot(pos), -down.dot(pos)};
-
-    const float tilt = param.angle / 360.0f;
     if (tilt != 0.0f) {
         const Eigen::Matrix2f roll = math::SinCos(tilt).ToMatrix();
         proj_x_axis = roll * proj_x_axis;
         proj_origin = roll * proj_origin;
     }
 
-    const float scale = param.distance / depth;
     proj_origin *= scale;
     if (!(scale > 0.0f) || !proj_origin.allFinite()) {
         return {.view = frame::Camera::View::kNone};
@@ -124,21 +131,20 @@ frame::Snapshot Sampler::Capture(const FILTER_PROC_VIDEO* const ctx) noexcept {
 
 frame::Transform Sampler::ReadEmpty(const EFFECT_HANDLE& fx, const double frame, const EDIT_SECTION& edit) noexcept {
     frame::Transform result{};
-    double v = 0.0;
 
-    if (edit.get_effect_track_value(fx, L"X", frame, &v)) {
+    if (double v = 0.0; edit.get_effect_track_value(fx, L"X", frame, &v)) {
         result.pos.x() = -NumericCast<float>(v);
     } else {
         aviutl::logger::Warn(L"failed to get 'X' from 'グループ制御'; assuming 0");
     }
 
-    if (edit.get_effect_track_value(fx, L"Y", frame, &v)) {
+    if (double v = 0.0; edit.get_effect_track_value(fx, L"Y", frame, &v)) {
         result.pos.y() = -NumericCast<float>(v);
     } else {
         aviutl::logger::Warn(L"failed to get 'Y' from 'グループ制御'; assuming 0");
     }
 
-    if (edit.get_effect_track_value(fx, L"拡大率", frame, &v)) {
+    if (double v = 0.0; edit.get_effect_track_value(fx, L"拡大率", frame, &v)) {
         if (v < 0.0) {
             aviutl::logger::Warn(L"negative scale is unsupported; clamping");
         }
@@ -148,7 +154,7 @@ frame::Transform Sampler::ReadEmpty(const EFFECT_HANDLE& fx, const double frame,
         aviutl::logger::Warn(L"failed to get '拡大率' from 'グループ制御'; assuming 100");
     }
 
-    if (edit.get_effect_track_value(fx, L"Z軸回転", frame, &v)) {
+    if (double v = 0.0; edit.get_effect_track_value(fx, L"Z軸回転", frame, &v)) {
         result.rot = -NumericCast<float>(v) / 360.0f;
     } else {
         aviutl::logger::Warn(L"failed to get 'Z軸回転' from 'グループ制御'; assuming 0");

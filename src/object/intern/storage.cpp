@@ -52,27 +52,28 @@ std::error_code make_error_code(const Error error) noexcept { return {static_cas
 std::error_code Store::Clear(const FILTER_PROC_VIDEO* const ctx) noexcept {
     state_ = State::kDisabled;
 
-    size_t i = 0uz;
-    while (i < slots_.size() && slots_[i].size == 0) {
-        ++i;
-    }
-
-    if (i == slots_.size()) {
-        return {};
-    }
-
     std::error_code ec{};
-
-    // NOLINTNEXTLINE(cppcoreguidelines-avoid-do-while)
-    do {
-        auto& slot = slots_[i];
-        if (slot.size != 0) {
-            ctx->set_filter_item_data_size(&slot, 0);
-            if (slot.size != 0) {
-                ec = make_error_code(Error::kClearFailed);
-            }
+    {
+        size_t i = 0uz;
+        while (i < slots_.size() && slots_[i].size == 0) {
+            ++i;
         }
-    } while (++i < slots_.size());
+
+        if (i == slots_.size()) {
+            return {};
+        }
+
+        // NOLINTNEXTLINE(cppcoreguidelines-avoid-do-while)
+        do {
+            auto& slot = slots_[i];
+            if (slot.size != 0) {
+                ctx->set_filter_item_data_size(&slot, 0);
+                if (slot.size != 0) {
+                    ec = make_error_code(Error::kClearFailed);
+                }
+            }
+        } while (++i < slots_.size());
+    }
 
     if (ec != std::error_code{}) {
         if (auto* const revision = revision_.value; revision != nullptr) {

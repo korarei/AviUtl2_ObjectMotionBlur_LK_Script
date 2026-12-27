@@ -136,44 +136,46 @@ class Trajectory {
         template <size_t Curr, size_t N>
         [[nodiscard]] std::error_code Fit(const curve::Fitter<Curr, N>& fitter,
                                           const frame::Sample<N>& sample) noexcept {
-            auto mode = CollapseMode::kRelative;
-            uint32_t rot_bits = 0u;
-            Translation::Coeffs carry = Translation::Coeffs::Zero();
             auto& to_target = to_base_;
-            std::error_code ec{};
+            {
+                auto mode = CollapseMode::kRelative;
+                uint32_t rot_bits = 0u;
+                Translation::Coeffs carry = Translation::Coeffs::Zero();
+                std::error_code ec{};
 
-            sample.template ForEach<frame::Order::kReverse>([&](const auto& series) noexcept {
+                sample.template ForEach<frame::Order::kReverse>([&](const auto& series) noexcept {
+                    if (ec != std::error_code{}) {
+                        return;
+                    }
+
+                    Link link{fitter, series};
+                    if (link.CanCollapse(mode)) {
+                        carry = link.Collapse(carry, mode);
+                        return;
+                    }
+
+                    const auto result = links_.EmplaceBack(std::move(link));
+                    if (!result.has_value()) {
+                        ec = result.error();
+                        return;
+                    }
+
+                    auto& stored = result->get();
+                    stored.AddTranslation(carry);
+                    to_target = stored.ComposeCurr(to_target);
+                    rot_bits |= stored.RotationBits();
+
+                    carry.setZero();
+                    mode = CollapseMode::kAbsolute;
+                });
+
                 if (ec != std::error_code{}) {
-                    return;
+                    return ec;
                 }
 
-                Link link{fitter, series};
-                if (link.CanCollapse(mode)) {
-                    carry = link.Collapse(carry, mode);
-                    return;
-                }
-
-                const auto result = links_.EmplaceBack(std::move(link));
-                if (!result.has_value()) {
-                    ec = result.error();
-                    return;
-                }
-
-                auto& stored = result->get();
-                stored.AddTranslation(carry);
-                to_target = stored.ComposeCurr(to_target);
-                rot_bits |= stored.RotationBits();
-
-                carry.setZero();
-                mode = CollapseMode::kAbsolute;
-            });
-
-            if (ec != std::error_code{}) {
-                return ec;
+                translation_.coeffs() += carry;
+                has_rotation_ = (rot_bits & 0x7FFF'FFFFu) != 0u;
             }
-
-            translation_.coeffs() += carry;
-            has_rotation_ = (rot_bits & 0x7FFF'FFFFu) != 0u;
 
             if (!IsTranslationOnly()) {
                 to_target.pretranslate(translation_.constant());
