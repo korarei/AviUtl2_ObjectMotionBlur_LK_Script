@@ -1,0 +1,86 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 4,
+    "minor": 5,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "ninja-vcpkg",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake"
+    },
+    {
+      "name": "cl-toolchain",
+      "hidden": true,
+      "inherits": "ninja-vcpkg",
+      "cacheVariables": {
+        "CMAKE_CXX_COMPILER": "cl",
+        "CMAKE_LINKER_TYPE": "MSVC"
+      }
+    },
+    {
+      "name": "clang-toolchain",
+      "hidden": true,
+      "inherits": "ninja-vcpkg",
+      "cacheVariables": {
+        "CMAKE_CXX_COMPILER": "clang-cl",
+        "CMAKE_LINKER_TYPE": "LLD",
+        "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake/vcpkg/triplets"
+      }
+    },
+    {
+      "name": "debug-config",
+      "hidden": true,
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "VCPKG_TARGET_TRIPLET": "x64-windows-static"
+      }
+    },
+    {
+      "name": "release-config",
+      "hidden": true,
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "VCPKG_TARGET_TRIPLET": "x64-windows-static-release"
+      }
+    },
+    {
+      "name": "cl-debug",
+      "inherits": [
+        "cl-toolchain",
+        "debug-config"
+      ]
+    },
+    {
+      "name": "cl-release",
+      "inherits": [
+        "cl-toolchain",
+        "release-config"
+      ]
+    },
+    {
+      "name": "clang-debug",
+      "inherits": [
+        "clang-toolchain",
+        "debug-config"
+      ],
+      "cacheVariables": {
+        "VCPKG_TARGET_TRIPLET": "x64-windows-static-clang"
+      }
+    },
+    {
+      "name": "clang-release",
+      "inherits": [
+        "clang-toolchain",
+        "release-config"
+      ],
+      "cacheVariables": {
+        "VCPKG_TARGET_TRIPLET": "x64-windows-static-clang-release"
+      }
+    }
+  ]
+}

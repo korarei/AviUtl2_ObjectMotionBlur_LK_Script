@@ -16,8 +16,8 @@ cbuffer params : register(b0) {
     int sample_limit;
 };
 
-Accumulation Blur(int index, float2 pos) {
-    const float3 flow = flow_maps[index].Load(int3(pos, 0)).xyz;
+Accumulation Blur(int idx, float2 pos) {
+    const float3 flow = flow_maps[idx].Load(int3(pos, 0)).xyz;
     const float2 velocity = flow.xy;
     const float coverage = flow.z;
 

@@ -23,8 +23,6 @@ enum class Error : uint8_t {
     kRegisterOpticalFlowInputTextureFailed,
 };
 
-std::error_code make_error_code(Error error) noexcept;
-
 struct Sequence {
     std::array<ID3D11Texture2D*, 2uz> inputs{};
     ID3D11Texture2D* depth = nullptr;
@@ -39,9 +37,6 @@ struct ID {
 };
 
 static_assert(sizeof(ID) == sizeof(uint64_t));
-
-void Add(const ID& id);
-void Remove(const ID& id);
 
 struct Parameter {
     ID id{};
@@ -66,22 +61,21 @@ class Context {
     [[nodiscard]] std::error_code Draw(const Sequence& sequence, const Parameter& param) const;
 
   private:
-    friend Context CreateContext(ID3D11Texture2D* dst);
+    explicit Context(ID3D11Texture2D* const dst) : dst_(dst) {}
 
-    explicit Context(ID3D11Texture2D* dst) : dst_(dst) {}
+    friend Context CreateContext(ID3D11Texture2D* dst);
 
     ID3D11Texture2D* dst_;
 };
 
-// std::function_ref が MSVC に追加され次第置換
 class FunctionRef {
   public:
-    template <typename F>
-        requires(!std::same_as<std::remove_cvref_t<F>, FunctionRef> &&
-                 std::convertible_to<std::invoke_result_t<F&, const Context&>, std::error_code>)
-    FunctionRef(F&& f) noexcept  // NOLINT(google-explicit-constructor)
-        : ptr_(std::addressof(f)), invoke_([](void* ptr, const Context& ctx) -> std::error_code {
-              return (*static_cast<std::remove_reference_t<F>*>(ptr))(ctx);
+    template <typename Fn>
+        requires std::convertible_to<std::invoke_result_t<Fn&, const Context&>, std::error_code> &&
+                     (!std::same_as<std::remove_cvref_t<Fn>, FunctionRef>)
+    FunctionRef(Fn&& fn) noexcept  // NOLINT(*-explicit-constructor, cppcoreguidelines-missing-std-forward)
+        : ptr_(std::addressof(fn)), invoke_([](void* ptr, const Context& ctx) -> std::error_code {
+              return (*static_cast<std::remove_reference_t<Fn>*>(ptr))(ctx);
           }) {}
 
     [[nodiscard]] std::error_code operator()(const Context& ctx) const { return invoke_(ptr_, ctx); }
@@ -90,6 +84,11 @@ class FunctionRef {
     void* ptr_;
     std::error_code (*invoke_)(void*, const Context&);
 };
+
+std::error_code make_error_code(Error error) noexcept;
+
+void Add(const ID& id);
+void Remove(const ID& id);
 
 [[nodiscard]] std::error_code Render(ID3D11Texture2D* dst, FunctionRef callback);
 
